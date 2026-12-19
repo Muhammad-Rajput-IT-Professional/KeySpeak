@@ -2,6 +2,7 @@ mod canvas;
 mod common;
 mod dialogs;
 pub mod editor;
+mod fluent;
 mod playback;
 mod read_along;
 
@@ -94,7 +95,21 @@ thread_local! {
     static PALETTE: Cell<(bool, usize)> = const { Cell::new((false, 0)) };
 }
 
-fn control_color(hwnd: HWND, message: u32, wparam: usize) -> Option<isize> {
+fn control_color(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> Option<isize> {
+    if message == WM_DRAWITEM {
+        let item = unsafe { &*(lparam as *const DRAWITEMSTRUCT) };
+        if item.CtlType == ODT_LISTBOX {
+            fluent::draw_list(item);
+            return Some(1);
+        }
+    }
+    if message == WM_MEASUREITEM {
+        let item = unsafe { &mut *(lparam as *mut MEASUREITEMSTRUCT) };
+        if item.CtlType == ODT_LISTBOX {
+            item.itemHeight = 32 * unsafe { GetDpiForWindow(hwnd) }.max(96) / 96;
+            return Some(1);
+        }
+    }
     if !matches!(
         message,
         WM_ERASEBKGND | WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORBTN
@@ -102,32 +117,39 @@ fn control_color(hwnd: HWND, message: u32, wparam: usize) -> Option<isize> {
         return None;
     }
     PALETTE.with(|palette| {
-        let (dark, brush) = palette.get();
+        let (_, brush) = palette.get();
         if brush == 0 {
             return None;
         }
         unsafe {
             if message == WM_ERASEBKGND {
-                FillRect(wparam as HDC, &client(hwnd), brush as HBRUSH);
+                fluent::erase(hwnd, wparam as HDC);
                 return Some(1);
             }
-            SetTextColor(wparam as HDC, if dark { 0xe8e8e8 } else { 0x181818 });
-            SetBkColor(wparam as HDC, if dark { 0x202020 } else { 0xf6f6f6 });
+            let colors = fluent::colors();
+            let child = lparam as HWND;
+            let background = if matches!(message, WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX) {
+                colors.surface
+            } else {
+                fluent::background(child)
+            };
+            let foreground = if IsWindowEnabled(child) == 0 {
+                colors.disabled
+            } else if GetDlgCtrlID(child) == SPEED_LABEL {
+                colors.muted
+            } else {
+                colors.text
+            };
+            SetTextColor(wparam as HDC, foreground);
+            SetBkColor(wparam as HDC, background);
+            SetDCBrushColor(wparam as HDC, background);
+            Some(GetStockObject(DC_BRUSH) as isize)
         }
-        Some(brush as isize)
     })
 }
 
 fn dark_title(hwnd: HWND, dark: bool) {
-    let enabled = dark as i32;
-    unsafe {
-        windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
-            hwnd,
-            windows_sys::Win32::Graphics::Dwm::DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
-            (&enabled as *const i32).cast(),
-            std::mem::size_of::<i32>() as u32,
-        );
-    }
+    fluent::chrome(hwnd, dark);
 }
 
 struct Surface {
@@ -150,6 +172,7 @@ struct App {
     canvas: HWND,
     controls: BTreeMap<i32, HWND>,
     font: HFONT,
+    strong_font: HFONT,
     brush: HBRUSH,
     scale: f64,
     dark: bool,
@@ -233,6 +256,7 @@ impl App {
             canvas: std::ptr::null_mut(),
             controls: BTreeMap::new(),
             font: std::ptr::null_mut(),
+            strong_font: std::ptr::null_mut(),
             brush: std::ptr::null_mut(),
             scale,
             dark,
@@ -311,6 +335,7 @@ impl App {
         (value as f64 * self.scale).round() as i32
     }
     fn status(&self, message: &str) {
+        fluent::status_error(self.h(STATUS), false);
         set_text(self.h(STATUS), message);
         self.refresh_footer();
     }
@@ -321,8 +346,8 @@ impl App {
                 return 22;
             }
             let previous = SelectObject(dc, self.font);
-            let mut height = self.u(22);
-            for (id, width) in [(STATUS, 340), (SPEED_LABEL, 205)] {
+            let mut height = 0;
+            for (id, width) in [(STATUS, 320), (SPEED_LABEL, 205)] {
                 let value = wide(&text(self.h(id)));
                 let mut bounds = RECT {
                     right: self.u(width),
@@ -352,6 +377,7 @@ impl App {
     fn error(&self, e: impl std::fmt::Display) {
         use std::io::Write;
         self.status(&e.to_string());
+        fluent::status_error(self.h(STATUS), true);
         if let Ok(mut log) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -418,24 +444,8 @@ impl App {
         }
     }
     fn create(&mut self, data: *mut std::ffi::c_void) -> Result<()> {
-        self.font = unsafe {
-            CreateFontW(
-                -self.u(15),
-                0,
-                0,
-                0,
-                FW_NORMAL as i32,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET as u32,
-                OUT_DEFAULT_PRECIS as u32,
-                CLIP_DEFAULT_PRECIS as u32,
-                CLEARTYPE_QUALITY as u32,
-                DEFAULT_PITCH as u32,
-                wide("Segoe UI").as_ptr(),
-            )
-        };
+        self.font = fluent::font(self.scale, false);
+        self.strong_font = fluent::font(self.scale, true);
         for (id, name) in [
             (LIBRARY, "Library"),
             (OPEN, "Open PDF"),
@@ -487,6 +497,9 @@ impl App {
                 .insert(id, label(self.hwnd, value, id, self.font)?);
         }
         unsafe {
+            for id in [TITLE, CONTENTS_TITLE, PLAY] {
+                SendMessageW(self.h(id), WM_SETFONT, self.strong_font as usize, 0);
+            }
             SetWindowLongPtrW(
                 self.h(TITLE),
                 GWL_STYLE,
@@ -550,8 +563,7 @@ impl App {
             "STATIC",
             "",
             SPLITTER,
-            windows_sys::Win32::System::SystemServices::SS_NOTIFY
-                | windows_sys::Win32::System::SystemServices::SS_ETCHEDVERT,
+            windows_sys::Win32::System::SystemServices::SS_NOTIFY,
             self.font,
         )?;
         self.controls.insert(SPLITTER, splitter);
@@ -585,6 +597,8 @@ impl App {
             DragAcceptFiles(self.hwnd, 1);
         }
         let (events, receiver) = worker::events(self.hwnd);
+        fluent::mark_shell(self.hwnd, self.canvas);
+        fluent::primary(self.h(PLAY));
         self.events_sender = Some(events.clone());
         self.receiver = Some(receiver);
         self.pdf = Some(PdfWorker::start(events.clone()));
@@ -633,12 +647,12 @@ impl App {
         for (id, width) in [
             (LIBRARY, 64),
             (MODE, 110),
-            (OPEN, 76),
+            (OPEN, 88),
             (VOICES, 110),
             (RULES, 98),
             (THEME, 90),
             (OPTIONS, 64),
-            (CLOSE_PDF, 76),
+            (CLOSE_PDF, 88),
         ] {
             pos_centered(
                 self.h(id),
@@ -811,18 +825,18 @@ impl App {
         pos(
             self.canvas,
             left,
-            body_y,
-            w - left - self.u(10),
-            bottom - body_y,
+            body_y + self.u(4),
+            w - left - self.u(14),
+            bottom - body_y - self.u(8),
         );
         if let Some(editor) = &self.editor {
             show(editor.hwnd, self.notepad);
             pos(
                 editor.hwnd,
                 left,
-                body_y,
-                w - left - self.u(10),
-                bottom - body_y - self.u(25),
+                body_y + self.u(4),
+                w - left - self.u(14),
+                bottom - body_y - self.u(29),
             );
         }
         pos(
@@ -859,9 +873,9 @@ impl App {
         );
         pos(
             self.h(STATUS),
-            self.u(10),
+            self.u(30),
             y + self.u(35),
-            self.u(340),
+            self.u(320),
             self.u(self.footer_text_height),
         );
         unsafe {
@@ -876,6 +890,7 @@ impl App {
     }
 
     fn apply_theme(&mut self) {
+        fluent::set_theme(self.dark);
         set_text(
             self.h(THEME),
             if self.dark { "Dark mode" } else { "Light mode" },
@@ -884,7 +899,7 @@ impl App {
             if !self.brush.is_null() {
                 DeleteObject(self.brush);
             }
-            self.brush = CreateSolidBrush(if self.dark { 0x202020 } else { 0xf6f6f6 });
+            self.brush = CreateSolidBrush(fluent::colors().chrome);
             PALETTE.with(|p| p.set((self.dark, self.brush as usize)));
             dark_title(self.hwnd, self.dark);
             for hwnd in self.controls.values() {
@@ -908,6 +923,9 @@ impl App {
         }
         if let Some(editor) = &mut self.editor {
             editor.set_theme(self.dark);
+        }
+        if let Some(window) = &mut self.read_along {
+            window.set_theme(self.dark);
         }
     }
 
@@ -1533,7 +1551,7 @@ unsafe extern "system" fn window_proc(
     lparam: isize,
 ) -> isize {
     unsafe {
-        if let Some(color) = control_color(hwnd, message, wparam) {
+        if let Some(color) = control_color(hwnd, message, wparam, lparam) {
             return color;
         }
         if message == WM_NCCREATE {
@@ -1609,6 +1627,10 @@ unsafe extern "system" fn window_proc(
                 Ok(())
             }
             WM_COMMAND => app.command((wparam & 0xffff) as i32, ((wparam >> 16) & 0xffff) as u32),
+            WM_SETTINGCHANGE | WM_THEMECHANGED => {
+                app.apply_theme();
+                Ok(())
+            }
             FOOTER_RESIZE => {
                 let height = app.measure_footer_text();
                 if height != app.footer_text_height {
@@ -1774,6 +1796,9 @@ impl Drop for App {
         unsafe {
             if !self.font.is_null() {
                 DeleteObject(self.font);
+            }
+            if !self.strong_font.is_null() {
+                DeleteObject(self.strong_font);
             }
             if !self.brush.is_null() {
                 DeleteObject(self.brush);

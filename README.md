@@ -5,6 +5,49 @@ frontend and backend are Rust, using native Win32 controls, PDFium, Windows
 audio playback, and sherpa-onnx CPU inference. No Python, .NET, WinUI, browser,
 or WebView is required at runtime.
 
+## Fluent design branch
+
+`fluent-design` applies [Fluent 2](https://fluent2.microsoft.design/) styling
+without changing the Rust frontend/backend or adding a WinUI, XAML, .NET or
+browser runtime. It uses layered neutral surfaces, rounded controls and panels,
+Segoe UI Variable typography (Segoe UI fallback), a restrained blue accent,
+clear keyboard focus, and compact inline information/error feedback.
+Windows 11 manages the rounded window corners and Mica-style title-bar backdrop;
+older Windows versions keep solid native chrome. High-contrast mode uses Windows
+system colors.
+
+The draggable sidebar, compact responsive PDF toolbar, native keyboard controls,
+dialog scrolling and read-along popup remain in place. Rendering is event-driven,
+not a continuous animation loop; speech, PDF rendering, model storage and user
+profiles are unchanged. The stable release linked below is from `main`; build
+this branch with `KeySpeak.bat` to use the Fluent version.
+
+Design references:
+[Windows app structure](https://learn.microsoft.com/en-us/windows/apps/develop/ui/windows-app-sdk-app-structure),
+[color](https://fluent2.microsoft.design/color),
+[typography](https://fluent2.microsoft.design/typography),
+[layout](https://fluent2.microsoft.design/layout) and
+[design tokens](https://fluent2.microsoft.design/design-tokens).
+
+Both architectures pass 58 active Rust tests, formatting, strict Clippy, native
+layout/scrolling checks and the Kokoro read-along keyboard/focus checks.
+
+Measured on an ARM64 PC with the same two-page sample PDF and window size,
+without a speech model loaded (medians of three interleaved runs per build):
+
+| Metric | Stable | Fluent |
+| --- | --- | --- |
+| Total working set | 37.40 MiB | 37.29 MiB |
+| Private working set | 15.43 MiB | 15.46 MiB |
+| Measured idle CPU, one core | 0.0% | 0.0% |
+| PDF-ready startup | 207 ms | 212 ms |
+| Theme change to presentation | 16.8 ms | 32.5 ms |
+| Executable size | 5.17 MiB | 5.19 MiB |
+
+The design adds about 17 KB to the executable and one display frame to theme
+switching in this test, without a material memory or idle-CPU increase. Larger
+PDFs and loaded speech models have their own memory requirements.
+
 ## Run and build
 
 Download the installers from the

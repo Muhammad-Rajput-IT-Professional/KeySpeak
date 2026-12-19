@@ -124,7 +124,11 @@ impl Dialog {
             y,
             w,
             32,
-        )
+        )?;
+        if matches!(id, SAVE | USE_VOICE | SPEAK_TEST) {
+            fluent::primary(self.h(id));
+        }
+        Ok(())
     }
     #[allow(clippy::too_many_arguments)]
     fn label(
@@ -1449,7 +1453,7 @@ unsafe extern "system" fn window_proc(
     lparam: isize,
 ) -> isize {
     unsafe {
-        if let Some(color) = control_color(hwnd, message, wparam) {
+        if let Some(color) = control_color(hwnd, message, wparam, lparam) {
             return color;
         }
         if message == WM_NCCREATE {

@@ -130,12 +130,40 @@ pub unsafe extern "system" fn splitter_proc(
 ) -> isize {
     unsafe {
         match message {
+            WM_PAINT => {
+                let mut paint = PAINTSTRUCT::default();
+                let dc = BeginPaint(hwnd, &mut paint);
+                let bounds = client(hwnd);
+                let colors = super::fluent::colors();
+                let brush = GetStockObject(DC_BRUSH) as HBRUSH;
+                SetDCBrushColor(dc, colors.chrome);
+                FillRect(dc, &bounds, brush);
+                let line = RECT {
+                    left: bounds.right / 2,
+                    right: bounds.right / 2 + 1,
+                    top: 8,
+                    bottom: bounds.bottom - 8,
+                };
+                SetDCBrushColor(
+                    dc,
+                    if GetCapture() == hwnd {
+                        colors.accent
+                    } else {
+                        colors.subtle_stroke
+                    },
+                );
+                FillRect(dc, &line, brush);
+                EndPaint(hwnd, &paint);
+                return 0;
+            }
+            WM_ERASEBKGND => return 1,
             WM_SETCURSOR => {
                 SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_SIZEWE));
                 return 1;
             }
             WM_LBUTTONDOWN => {
                 SetCapture(hwnd);
+                invalidate(hwnd);
             }
             WM_MOUSEMOVE if GetCapture() == hwnd => {
                 let owner = GetParent(hwnd);
@@ -146,6 +174,7 @@ pub unsafe extern "system" fn splitter_proc(
             }
             WM_LBUTTONUP if GetCapture() == hwnd => {
                 ReleaseCapture();
+                invalidate(hwnd);
                 PostMessageW(GetParent(hwnd), SIDEBAR_RESIZE, 1, 0);
             }
             WM_CAPTURECHANGED => {
@@ -176,7 +205,15 @@ pub fn child(
             0,
             wide(class).as_ptr(),
             wide(title).as_ptr(),
-            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | style,
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_CLIPSIBLINGS
+                | style
+                | if class == "LISTBOX" {
+                    LBS_OWNERDRAWFIXED as u32 | LBS_HASSTRINGS as u32
+                } else {
+                    0
+                },
             0,
             0,
             10,
@@ -198,6 +235,7 @@ pub fn child(
     if style & (WS_VSCROLL | WS_HSCROLL) != 0 {
         protect_scrolling(hwnd);
     }
+    super::fluent::install(hwnd, class);
     Ok(hwnd)
 }
 pub fn button(parent: HWND, title: &str, id: i32, font: HFONT) -> Result<HWND> {

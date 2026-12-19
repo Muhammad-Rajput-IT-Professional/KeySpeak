@@ -110,6 +110,7 @@ impl ReadAlong {
                 }
             }
             enable(unsafe { GetDlgItem(hwnd, PAUSE) }, false);
+            fluent::primary(unsafe { GetDlgItem(hwnd, PAUSE) });
             let sentences = text::parse_draft(value);
             let locations = sentences
                 .iter()
@@ -153,6 +154,19 @@ impl ReadAlong {
 
     pub fn ready(&self) {
         set_text(self.hwnd, "KeySpeak - Reading selected text");
+    }
+
+    pub fn set_theme(&mut self, dark: bool) {
+        self.editor.set_theme(dark);
+        dark_title(self.hwnd, dark);
+        unsafe {
+            RedrawWindow(
+                self.hwnd,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
+            );
+        }
     }
 
     pub fn active_word(&self) -> usize {
@@ -276,7 +290,7 @@ unsafe extern "system" fn window_proc(
     lparam: isize,
 ) -> isize {
     unsafe {
-        if let Some(color) = control_color(hwnd, message, wparam) {
+        if let Some(color) = control_color(hwnd, message, wparam, lparam) {
             return color;
         }
         match message {
