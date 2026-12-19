@@ -29,7 +29,7 @@ Design references:
 [layout](https://fluent2.microsoft.design/layout) and
 [design tokens](https://fluent2.microsoft.design/design-tokens).
 
-Both architectures pass 58 active Rust tests, formatting, strict Clippy, native
+Both architectures pass 59 active Rust tests, formatting, strict Clippy, native
 layout/scrolling checks and the Kokoro read-along keyboard/focus checks.
 
 Measured on an ARM64 PC with the same two-page sample PDF and window size,

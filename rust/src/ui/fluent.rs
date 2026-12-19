@@ -293,7 +293,7 @@ pub(super) fn background(hwnd: HWND) -> COLORREF {
                 super::BOOKMARK | super::CACHE | super::CONTENTS_TITLE => return p.panel,
                 super::STATUS => {
                     return if GetPropW(hwnd, ERROR.as_ptr()).is_null() {
-                        p.info
+                        p.surface
                     } else {
                         p.error
                     };
@@ -357,8 +357,8 @@ pub(super) fn erase(hwnd: HWND, dc: HDC) {
         rounded(
             dc,
             &badge,
-            if error { p.error } else { p.info },
-            if error { p.error } else { p.info },
+            if error { p.error } else { p.surface },
+            if error { p.error } else { p.surface },
             unit(hwnd, 4),
         );
         badge.right = badge.left + unit(hwnd, 20);
@@ -367,7 +367,7 @@ pub(super) fn erase(hwnd: HWND, dc: HDC) {
             status,
             if error { "!" } else { "i" },
             &mut badge,
-            if error { p.error_text } else { p.accent },
+            if error { p.error_text } else { p.muted },
             DT_CENTER,
         );
     }
@@ -706,6 +706,44 @@ unsafe extern "system" fn control_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normal_status_matches_footer_and_errors_keep_feedback() {
+        unsafe {
+            let parent = CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                wide("Status theme test").as_ptr(),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                400,
+                300,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!parent.is_null());
+            mark_shell(parent, std::ptr::null_mut());
+            let status = label(
+                parent,
+                "Reading...",
+                super::super::STATUS,
+                std::ptr::null_mut(),
+            )
+            .unwrap();
+            for dark in [false, true] {
+                set_theme(dark);
+                assert_eq!(background(status), colors().surface);
+                status_error(status, true);
+                assert_eq!(background(status), colors().error);
+                status_error(status, false);
+                assert_eq!(background(status), colors().surface);
+            }
+            DestroyWindow(parent);
+        }
+    }
 
     #[test]
     fn styled_lists_keep_strings_and_checkboxes_keep_native_rendering() {
