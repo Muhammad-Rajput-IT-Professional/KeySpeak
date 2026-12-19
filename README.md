@@ -1,0 +1,187 @@
+# KeySpeak
+
+A Rust PDF reader and rich-text notepad for Windows ARM64 and x64. Both the
+frontend and backend are Rust, using native Win32 controls, PDFium, Windows
+audio playback, and sherpa-onnx CPU inference. No Python, .NET, WinUI, browser,
+or WebView is required at runtime.
+
+## Run and build
+
+Download the installers from the
+[latest GitHub release](https://github.com/Muhammad-Rajput-IT-Professional/KeySpeak/releases/latest).
+Run `KeySpeak-Setup-arm64.exe` on Snapdragon/ARM PCs, or
+`KeySpeak-Setup-x64.exe` on Intel/AMD PCs. Setup installs into
+`%LOCALAPPDATA%\Programs\SpeakaloudRust`, adds Start menu shortcuts and an
+entry in Windows Installed Apps, and offers an optional desktop shortcut.
+The Microsoft Visual C++ runtime is bundled and installed if needed; that
+prerequisite may request administrator permission. The app itself installs
+for the current user without administrator access.
+
+Run the installed copy from the Start menu; it does not depend on the project
+folder. Upgrades and uninstall preserve the separate SpeakaloudRust profile,
+including library, reading progress, rules, drafts, caches and downloaded models.
+Existing Python app installations are not changed.
+
+The release also includes `KeySpeak-Portable-arm64.zip` and
+`KeySpeak-Portable-x64.zip`. Extract the entire archive and run `KeySpeak.exe`;
+keep its DLLs and licenses together. Install the matching Microsoft Visual C++
+2015-2022 Redistributable if it is not already installed.
+
+Double-click `KeySpeak.bat`. The previous launcher names remain compatible. The launcher builds
+the matching architecture if necessary. After building, the EXE runs without
+any compiler or SDK.
+
+```powershell
+.\rust\Build.ps1 -Architecture arm64 -Test
+.\rust\Build.ps1 -Architecture x64 -Test
+.\rust\Make-Installer.ps1 -Architecture arm64
+.\rust\Make-Installer.ps1 -Architecture x64
+```
+
+Portable builds are in `rust\artifacts\win-arm64\` and
+`rust\artifacts\win-x64\`. Keep the entire output directory, including DLLs and
+licenses. Offline inference needs the matching Microsoft Visual C++ 2015-2022
+Redistributable. Source builds install user-local Rust and portable LLVM
+tools, without changing the system PATH or requiring Visual Studio.
+Intermediates live in `%LOCALAPPDATA%\Speakaloud\build-tools\rust-target`,
+outside the project directory.
+Installer builds additionally require NSIS 3. Use `-SkipBuild` to package an
+existing portable build without rebuilding Rust.
+
+## Reading and speech
+
+The reader includes single-page and continuous views, zoom, word hit-testing,
+sentence/word highlights, auto-scroll, library/progress/contents/bookmarks,
+0.5x-3x playback, sleep timer, themes, and cloud/Kokoro/Piper voices. Cloud
+voices provide actual word boundaries; offline word timings within each
+synthesized sentence are estimated, with measured sentence starts.
+Scanned PDFs require OCR before reading.
+
+**Voices & Audio** includes all 54 speakers in the shared Kokoro v1.0 bundle
+and 187 Piper model variants from the official sherpa-onnx `tts-models`
+release. Piper low, medium, high, and extra-low variants are separate entries;
+search a name, locale, or quality. Download only the models you want. Kokoro
+speakers share one download; Piper models download separately.
+
+Drag the divider to the right of the library/contents sidebar to widen or narrow
+it. Its width is saved; shrinking the window preserves room for the reader.
+The filename sits at the upper right. PDF navigation shares the top toolbar
+on wide windows and wraps on smaller ones. Dropdowns and the page counter are
+vertically aligned. The playback footer stays compact and expands only when
+status messages or voice names need wrapping; the theme button shows the
+current light/dark mode.
+
+Double-click a word to read from it. KeySpeak prepares all speakable
+sentences on the **current page, previous page, and next two pages** in the
+background. The status bar reports preparation progress. A new reading
+request takes priority over background synthesis. Prepared full-sentence
+audio is reused. Cloud speech seeks using its word-boundary metadata.
+For offline voices, clicking inside a sentence synthesizes and caches the
+exact suffix instead of cutting into a word using estimated timings.
+Sentence starts preserve their audio lead-in and quiet opening phonemes at every speed.
+Native silence compression is disabled; only effectively silent trailing audio is shortened.
+Kokoro synthesizes at normal speed and Windows applies the selected playback rate,
+avoiding opening-phoneme loss during accelerated model inference. Initial uncached
+speech still needs synthesis; instant reuse applies once the audio is ready.
+
+Preparation follows the selected voice, speed, prosody, and saved speech
+rules. Audio stays on disk, not as four pages of decoded audio in RAM.
+Routine cleanup removes audio unused for seven days; **Clear audio cache**
+removes it immediately without deleting library entries, rules, drafts, or
+models. Offline models unload after preparation finishes when idle, or when
+switching to cloud voices.
+
+English voices skip confirmed Arabic-origin text and damaged Arabic-font
+glyphs using per-glyph font evidence and embedded Unicode mappings. Genuine
+English symbols and transliterated names remain. Cleanup affects speech only:
+the PDF stays unchanged and highlighting retains its original geometry.
+Arabic and unknown-language voices do not receive English-only suppression.
+This filter is built into the application, not a removable pronunciation rule.
+The supplied `Arabic_Skipping_Fix_History_and_Reuse_Guide.txt` is retained.
+
+Visual line wraps, including separate text blocks in PowerPoint-exported PDFs,
+stay within the same spoken sentence. Paragraph spacing, indentation, bullets,
+and sentence punctuation still mark reading boundaries.
+
+## Speech rules and selected text
+
+**Speech Rules** uses a searchable rule list, an editor, and a separate live
+test tab inspired by the Android application. Test either all saved rules or
+the unsaved editor draft. Text/regex rules support enable/disable, whole-word
+and case options, ordering, deletion, and defaults. Preview reads the shown
+transformation without applying the rules twice.
+
+With KeySpeak running, select text in another application and press
+**Ctrl+Alt+R**. The shortcut reads the selection without bringing the main window
+to the foreground or replacing its PDF/notepad. Press it again while reading
+or preparing speech to stop; it also stops PDF/notepad playback. A native
+context menu over the selection can be dismissed automatically. Change or disable the binding
+in **Options**. A conflicting binding leaves the previous shortcut working.
+
+A resizable read-along window appears in the center of the primary screen,
+and takes keyboard focus automatically. It displays the spoken text
+after filtering and pronunciation rules, highlighting the current sentence and
+word and scrolling as needed. It also works while the main window is minimized.
+Previous, Pause/Resume, and Next buttons control the selected text, not the
+open PDF. Space immediately pauses/resumes; the
+Left/Right arrow keys move to the previous/next sentence. Sentence jumps stay within
+the selection and reuse the same audio clip.
+The window closes automatically when reading finishes or stops; closing it
+manually stops the speech.
+
+Selection capture tries Windows UI Automation, then normal copying. The
+clipboard fallback snapshots and restores clipboard formats unless another
+clipboard change intervenes. Protected/non-copyable content and applications
+at a higher privilege level may prevent capture.
+
+## Notepad, shortcuts, and data
+
+The native rich-text notepad supports formatting, headings, automatic lists,
+Unicode, RTF/text import/export, legacy formatting tags, autosave, and
+cursor/double-click reading.
+
+| Shortcut | Action |
+|---|---|
+| Ctrl+O | Open PDF |
+| Space, outside text fields | Play/pause |
+| Left/Right | Previous/next sentence |
+| Page Up/Page Down | Previous/next page |
+| +/-; Ctrl+0 | Zoom; fit width |
+| Ctrl+B/I/U in Notepad | Bold/italic/underline |
+| Ctrl+S in Notepad | Save |
+| Ctrl+Enter in Notepad | Read from cursor |
+| Ctrl+Alt+R, configurable | Read selected text; stop active speech |
+
+The profile remains `%LOCALAPPDATA%\SpeakaloudRust` for upgrade compatibility,
+as do the internal installation directory and registry identity. Setup replaces
+the old executable and shortcuts with KeySpeak without resetting any data.
+Legacy library, settings,
+rules, and drafts are imported only into missing destination files. Existing
+installed applications and their profiles are not removed by this project's
+source cleanup. Compatible native models may be reused read-only; downloads
+and model deletion affect Rust-owned models only.
+
+For isolated tests, set `SPEAKALOUD_RUST_DATA_DIR` to another directory.
+An isolated profile does not import legacy data unless
+`SPEAKALOUD_LEGACY_DIR` is explicitly supplied.
+
+## Historical ARM64 comparison
+
+Three rotating-order trials per application: the same 528-page PDF, pages
+5-13, dark single-page view, collapsed sidebar, 1600x1000 windows, exactly
+1197 pixels of PDF paper width, isolated profiles, and warm OS file cache.
+These medians predate the four-page speech preparation feature.
+
+| Metric | Installed Python | WinUI/C# | Rust/Win32 |
+|---|---:|---:|---:|
+| Private resident RAM after navigation | 105.3 MiB | 218.9 MiB | 13.7 MiB |
+| Total working set after navigation | 158.0 MiB | 355.3 MiB | 35.8 MiB |
+| CPU for eight page changes | 1.094 s | 1.750 s | 0.125 s |
+| Elapsed time for eight page changes | 1.437 s | 1.762 s | 0.612 s |
+| Window visible, **not PDF-ready** | 1.298 s | 0.350 s | 0.083 s |
+
+Painted page completion and saved final page were checked. Original profiles
+and executable hashes were unchanged. Timings include external input/capture
+overhead; differences below 0.1 seconds are not decisive. These measurements
+cover PDF navigation, not active inference, and compare implementations
+rather than languages in isolation.

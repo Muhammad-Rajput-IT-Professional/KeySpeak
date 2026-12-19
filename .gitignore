@@ -1,0 +1,16 @@
+# Recreated by the build scripts.
+/rust/artifacts/
+/rust/vendor/
+/rust/target/
+/target/
+
+# Local configuration and temporary files.
+.env
+.env.*
+*.log
+*.tmp
+.vs/
+.idea/
+
+# Historical reference, not part of the Rust application.
+/Arabic_Skipping_Source_Code.txt

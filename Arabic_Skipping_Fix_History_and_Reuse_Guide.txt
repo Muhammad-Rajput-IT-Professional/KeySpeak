@@ -1,0 +1,79 @@
+BROKEN ARABIC IN PDFs: HANDOFF FOR AN AI ASSISTANT
+
+GOAL
+When an English voice reads a mixed English/Arabic PDF, skip Arabic and
+its corrupted extracted characters, retain genuine English, and preserve
+the original PDF and word highlighting. Clean the input before sending
+it to any speech engine; an English voice does not filter Arabic itself.
+
+WHY ORDINARY ARABIC FILTERING FAILED
+Legacy PDF fonts can display Arabic correctly but extract as F, digits,
+%, +, *, #, tabs, or hidden controls. Filtering only recognizable Arabic
+letters misses these. Globally deleting those symbols damages English.
+Identify characters by their font origin, not merely their extracted value.
+
+REQUIRED APPROACH
+1. Retain each glyph's font, extracted meaning, and original page position.
+   Prepare a separate speech copy; never rewrite the displayed PDF.
+
+2. For English voices, exclude recognizable Arabic, including vowel marks
+   and presentation forms. Do not apply this suppression to Arabic voices
+   or assume an unknown voice language is English.
+
+3. Identify legacy Arabic fonts using both their actual character samples
+   and their embedded character dictionary (ToUnicode/CMap). Some contain
+   almost no readable Arabic. Our sparse-dictionary check accepted at least
+   two Arabic mappings, with more than twice as many Arabic as Latin-letter
+   mappings. This is evidence, not permission to discard a shared font.
+
+4. Protect genuine English/shared-font content. Preserve tabs and other
+   whitespace-like glyphs WHILE examining font samples: removing them can
+   join garbage letters into fake English words. Also, accidental Latin
+   pairs must not protect an otherwise clearly corrupt Arabic font.
+   Our corruption evidence required at least three non-layout controls,
+   outnumbering Latin letters, PLUS Arabic evidence. Ordinary tabs and
+   line endings were not counted as corrupt controls.
+
+5. Separate individual characters within mixed-font batches. Do not keep
+   Arabic debris just because its batch also contains English; equally,
+   do not delete the whole batch and lose the English.
+
+6. Handle reordered mixed-direction text. PDF extraction can reorder
+   Arabic or normalize character forms, breaking direct correspondence
+   with the original glyph sequence. Match the retained English sequence
+   back into the returned text using its original font/position evidence.
+   Account for mirrored parentheses and separately placed punctuation.
+   Require the retained English letters and numbers to be accounted for
+   before excluding the Arabic remainder. If that cannot be established,
+   preserve ambiguous mixed content rather than guess away English.
+
+7. Remove identified Arabic-origin fragments and unusable control,
+   private-use, undefined, and replacement characters from the speech
+   copy. Preserve word spacing without introducing false sentence breaks.
+   Reflow printed lines and reconnect line-wrapped hyphenated words.
+
+8. Retain Latin-script names/transliterations. For English pronunciation,
+   fold Latin diacritics and ligatures to ordinary equivalents: an h with
+   a dot underneath becomes h, not an omitted name. Keep every retained
+   or normalized character linked to its original source span and geometry.
+   Highlights must still follow the original English; starting inside
+   skipped Arabic should continue at the next retained English word.
+
+FAILURES THAT EACH ADDED A NECESSARY SAFEGUARD
+- Initial mixed PDFs: Unicode filtering missed legacy-font garbage and
+  verse markers; font samples plus embedded dictionaries identified them.
+- Page 17, "% plus F, 2 F": prematurely removing tab-like Arabic glyphs
+  manufactured fake Latin words, incorrectly protecting the Arabic font.
+- Phantom "hashtag": only two Arabic dictionary entries, accidental Latin
+  pairs, and an Arabic-font # inside an English batch defeated older checks.
+- Page 23, "4 asterisk": reordered English/Arabic batches defeated direct
+  glyph-to-text correspondence; recovering the English sequence fixed it.
+
+MANDATORY REGRESSION CHECKS
+Reproduce those four cases with synthetic fonts and mixed text. Verify
+that genuine F2, 5% + tax, C#, #12, #topic, and 4 * 6 survive; shared-font
+English and transliterated names remain; Arabic voices retain Arabic;
+spacing, cursor movement, and original-page highlighting remain correct.
+Check the exact failing PDF locally and other pages after every change.
+Do not substitute filename/page-specific exceptions, global symbol bans,
+or pronunciation replacements for font-aware detection.

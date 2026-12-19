@@ -1,0 +1,407 @@
+use anyhow::{Context, Result};
+use std::{ffi::c_void, path::PathBuf};
+use windows_sys::Win32::{
+    Foundation::*,
+    Graphics::Gdi::*,
+    System::{
+        DataExchange::*,
+        LibraryLoader::GetModuleHandleW,
+        Memory::*,
+        Ole::CF_UNICODETEXT,
+        SystemServices::{SS_ENDELLIPSIS, SS_LEFT},
+    },
+    UI::{
+        Controls::Dialogs::*,
+        Controls::*,
+        Input::KeyboardAndMouse::*,
+        Shell::{DefSubclassProc, SetWindowSubclass},
+        WindowsAndMessaging::*,
+    },
+};
+
+pub fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(Some(0)).collect()
+}
+pub fn set_text(hwnd: HWND, value: &str) {
+    unsafe {
+        SetWindowTextW(hwnd, wide(value).as_ptr());
+    }
+}
+pub fn text(hwnd: HWND) -> String {
+    unsafe {
+        let mut buf = vec![0u16; GetWindowTextLengthW(hwnd).max(0) as usize + 1];
+        let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
+        String::from_utf16_lossy(&buf[..len])
+    }
+}
+pub fn show(hwnd: HWND, visible: bool) {
+    unsafe {
+        ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE });
+    }
+}
+pub fn enable(hwnd: HWND, enabled: bool) {
+    unsafe {
+        EnableWindow(hwnd, enabled as i32);
+    }
+}
+pub fn control() -> bool {
+    unsafe { GetKeyState(VK_CONTROL as i32) < 0 }
+}
+pub fn shift() -> bool {
+    unsafe { GetKeyState(VK_SHIFT as i32) < 0 }
+}
+pub fn pos(hwnd: HWND, x: i32, y: i32, width: i32, height: i32) {
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            x,
+            y,
+            width.max(1),
+            height.max(1),
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_NOREDRAW,
+        );
+    }
+}
+pub fn pos_centered(hwnd: HWND, x: i32, y: i32, width: i32, height: i32, row_height: i32) {
+    pos(hwnd, x, y, width, height);
+    let mut bounds = RECT::default();
+    unsafe {
+        if GetWindowRect(hwnd, &mut bounds) != 0 {
+            pos(
+                hwnd,
+                x,
+                y + (row_height - (bounds.bottom - bounds.top)) / 2,
+                width,
+                height,
+            );
+        }
+    }
+}
+pub fn invalidate(hwnd: HWND) {
+    unsafe {
+        InvalidateRect(hwnd, std::ptr::null(), 0);
+    }
+}
+pub fn flush_paint(hwnd: HWND) {
+    unsafe {
+        RedrawWindow(
+            hwnd,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_UPDATENOW | RDW_ALLCHILDREN,
+        );
+    }
+}
+
+pub fn protect_scrolling(hwnd: HWND) {
+    unsafe {
+        SetWindowSubclass(hwnd, Some(scroll_paint_proc), 2, 0);
+    }
+}
+
+unsafe extern "system" fn scroll_paint_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+    _id: usize,
+    _data: usize,
+) -> isize {
+    let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+    if matches!(
+        message,
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL | WM_VSCROLL | WM_HSCROLL
+    ) {
+        flush_paint(hwnd);
+    }
+    result
+}
+
+pub const SIDEBAR_RESIZE: u32 = WM_APP + 70;
+
+pub unsafe extern "system" fn splitter_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+    _id: usize,
+    _data: usize,
+) -> isize {
+    unsafe {
+        match message {
+            WM_SETCURSOR => {
+                SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_SIZEWE));
+                return 1;
+            }
+            WM_LBUTTONDOWN => {
+                SetCapture(hwnd);
+            }
+            WM_MOUSEMOVE if GetCapture() == hwnd => {
+                let owner = GetParent(hwnd);
+                let mut point = POINT::default();
+                GetCursorPos(&mut point);
+                ScreenToClient(owner, &mut point);
+                PostMessageW(owner, SIDEBAR_RESIZE, 0, point.x as isize);
+            }
+            WM_LBUTTONUP if GetCapture() == hwnd => {
+                ReleaseCapture();
+                PostMessageW(GetParent(hwnd), SIDEBAR_RESIZE, 1, 0);
+            }
+            WM_CAPTURECHANGED => {
+                PostMessageW(GetParent(hwnd), SIDEBAR_RESIZE, 1, 0);
+            }
+            _ => return DefSubclassProc(hwnd, message, wparam, lparam),
+        }
+        0
+    }
+}
+pub fn client(hwnd: HWND) -> RECT {
+    let mut r = RECT::default();
+    unsafe {
+        GetClientRect(hwnd, &mut r);
+    }
+    r
+}
+pub fn child(
+    parent: HWND,
+    class: &str,
+    title: &str,
+    id: i32,
+    style: u32,
+    font: HFONT,
+) -> Result<HWND> {
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            wide(class).as_ptr(),
+            wide(title).as_ptr(),
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | style,
+            0,
+            0,
+            10,
+            10,
+            parent,
+            id as usize as *mut c_void,
+            GetModuleHandleW(std::ptr::null()),
+            std::ptr::null(),
+        )
+    };
+    anyhow::ensure!(
+        !hwnd.is_null(),
+        "Creating {class}: {}",
+        std::io::Error::last_os_error()
+    );
+    unsafe {
+        SendMessageW(hwnd, WM_SETFONT, font as usize, 0);
+    }
+    if style & (WS_VSCROLL | WS_HSCROLL) != 0 {
+        protect_scrolling(hwnd);
+    }
+    Ok(hwnd)
+}
+pub fn button(parent: HWND, title: &str, id: i32, font: HFONT) -> Result<HWND> {
+    child(
+        parent,
+        "BUTTON",
+        title,
+        id,
+        WS_TABSTOP | BS_PUSHBUTTON as u32,
+        font,
+    )
+}
+pub fn label(parent: HWND, title: &str, id: i32, font: HFONT) -> Result<HWND> {
+    child(parent, "STATIC", title, id, SS_LEFT | SS_ENDELLIPSIS, font)
+}
+pub fn edit(parent: HWND, value: &str, id: i32, multiline: bool, font: HFONT) -> Result<HWND> {
+    child(
+        parent,
+        "EDIT",
+        value,
+        id,
+        WS_TABSTOP
+            | WS_BORDER
+            | ES_AUTOVSCROLL as u32
+            | if multiline {
+                ES_MULTILINE as u32 | ES_WANTRETURN as u32 | WS_VSCROLL
+            } else {
+                ES_AUTOHSCROLL as u32
+            },
+        font,
+    )
+}
+pub fn combo(parent: HWND, values: &[&str], id: i32, font: HFONT) -> Result<HWND> {
+    let hwnd = child(
+        parent,
+        "COMBOBOX",
+        "",
+        id,
+        WS_TABSTOP | CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
+        font,
+    )?;
+    for value in values {
+        unsafe {
+            SendMessageW(hwnd, CB_ADDSTRING, 0, wide(value).as_ptr() as isize);
+        }
+    }
+    select(hwnd, 0);
+    Ok(hwnd)
+}
+pub fn selected(hwnd: HWND) -> usize {
+    unsafe { SendMessageW(hwnd, CB_GETCURSEL, 0, 0).max(0) as usize }
+}
+pub fn select(hwnd: HWND, index: usize) {
+    unsafe {
+        SendMessageW(hwnd, CB_SETCURSEL, index, 0);
+    }
+}
+pub fn checked(hwnd: HWND) -> bool {
+    unsafe { SendMessageW(hwnd, BM_GETCHECK, 0, 0) as u32 == BST_CHECKED }
+}
+pub fn check(hwnd: HWND, state: bool) {
+    unsafe {
+        SendMessageW(
+            hwnd,
+            BM_SETCHECK,
+            if state { BST_CHECKED } else { BST_UNCHECKED } as usize,
+            0,
+        );
+    }
+}
+pub fn list_clear(hwnd: HWND) {
+    unsafe {
+        SendMessageW(hwnd, LB_RESETCONTENT, 0, 0);
+    }
+}
+pub fn list_add(hwnd: HWND, value: &str) {
+    unsafe {
+        SendMessageW(hwnd, LB_ADDSTRING, 0, wide(value).as_ptr() as isize);
+    }
+}
+pub fn list_selected(hwnd: HWND) -> Option<usize> {
+    let index = unsafe { SendMessageW(hwnd, LB_GETCURSEL, 0, 0) };
+    (index >= 0).then_some(index as usize)
+}
+pub fn list_select(hwnd: HWND, index: usize) {
+    unsafe {
+        SendMessageW(hwnd, LB_SETCURSEL, index, 0);
+    }
+}
+pub fn track_position(hwnd: HWND) -> i32 {
+    unsafe { SendMessageW(hwnd, WM_USER, 0, 0) as i32 }
+}
+pub fn track_set(hwnd: HWND, index: usize, maximum: usize) {
+    unsafe {
+        SendMessageW(
+            hwnd,
+            TBM_SETRANGEMAX,
+            0,
+            maximum.max(1).min(i32::MAX as usize) as isize,
+        );
+        SendMessageW(hwnd, TBM_SETPOS, 1, index as isize);
+    }
+}
+
+pub fn file_dialog(owner: HWND, save: bool, kind: &str) -> Option<PathBuf> {
+    let filter = wide(match kind {
+        "pdf" => "PDF files\0*.pdf\0All files\0*.*\0\0",
+        "rtf" => "Rich text\0*.rtf\0Plain text\0*.txt\0All files\0*.*\0\0",
+        _ => "Text and rich text\0*.txt;*.rtf\0All files\0*.*\0\0",
+    });
+    let mut buf = vec![0u16; 32768];
+    let ext = wide(if kind == "pdf" {
+        "pdf"
+    } else if kind == "rtf" {
+        "rtf"
+    } else {
+        "txt"
+    });
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFilter: filter.as_ptr(),
+        lpstrFile: buf.as_mut_ptr(),
+        nMaxFile: buf.len() as u32,
+        lpstrDefExt: ext.as_ptr(),
+        Flags: OFN_EXPLORER
+            | OFN_NOCHANGEDIR
+            | OFN_PATHMUSTEXIST
+            | OFN_DONTADDTORECENT
+            | if save {
+                OFN_OVERWRITEPROMPT
+            } else {
+                OFN_FILEMUSTEXIST
+            },
+        ..Default::default()
+    };
+    let ok = unsafe {
+        if save {
+            GetSaveFileNameW(&mut ofn)
+        } else {
+            GetOpenFileNameW(&mut ofn)
+        }
+    };
+    (ok != 0).then(|| {
+        PathBuf::from(String::from_utf16_lossy(
+            &buf[..buf.iter().position(|c| *c == 0).unwrap_or(buf.len())],
+        ))
+    })
+}
+
+pub fn copy_text(owner: HWND, value: &str) -> Result<()> {
+    unsafe {
+        anyhow::ensure!(OpenClipboard(owner) != 0, "Clipboard is busy.");
+        let result = (|| {
+            let value = wide(value);
+            let memory = GlobalAlloc(GMEM_MOVEABLE, value.len() * 2);
+            anyhow::ensure!(!memory.is_null(), "Allocating clipboard text");
+            let dest = GlobalLock(memory).cast::<u16>();
+            if dest.is_null() {
+                GlobalFree(memory);
+                anyhow::bail!("Locking clipboard text");
+            }
+            std::ptr::copy_nonoverlapping(value.as_ptr(), dest, value.len());
+            GlobalUnlock(memory);
+            EmptyClipboard();
+            if SetClipboardData(CF_UNICODETEXT as u32, memory).is_null() {
+                GlobalFree(memory);
+                anyhow::bail!("Copying to clipboard");
+            }
+            Ok(())
+        })();
+        CloseClipboard();
+        result
+    }
+    .context("Copying text")
+}
+
+pub fn confirm(owner: HWND, title: &str, message: &str) -> bool {
+    unsafe {
+        MessageBoxW(
+            owner,
+            wide(message).as_ptr(),
+            wide(title).as_ptr(),
+            MB_OKCANCEL | MB_ICONQUESTION,
+        ) == IDOK
+    }
+}
+
+pub fn context_menu(owner: HWND, entries: &[(u32, &str)], x: i32, y: i32) -> u32 {
+    unsafe {
+        let menu = CreatePopupMenu();
+        for (id, title) in entries {
+            AppendMenuW(menu, MF_STRING, *id as usize, wide(title).as_ptr());
+        }
+        let result = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            x,
+            y,
+            0,
+            owner,
+            std::ptr::null(),
+        );
+        DestroyMenu(menu);
+        result as u32
+    }
+}
