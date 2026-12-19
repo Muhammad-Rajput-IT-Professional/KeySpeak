@@ -29,6 +29,12 @@ not a continuous animation loop; speech, PDF rendering, model storage and user
 profiles are unchanged. The published `v1.0.0` installers predate both Fluent
 designs; build this branch with `KeySpeak.bat` to use `FluentDesign2`.
 
+Top-level actions are icon-only, with hover tooltips and native accessible names;
+the reader/notepad dropdown keeps its text. The compact playback footer puts
+reading information on the left, previous/play/next buttons in the center, and
+speed adjustment on the right. The sentence counter and sentence seek bar are
+removed. Status text wraps only when needed, without reserving a second footer row.
+
 Design references:
 [Windows app structure](https://learn.microsoft.com/en-us/windows/apps/develop/ui/windows-app-sdk-app-structure),
 [color](https://fluent2.microsoft.design/color),
@@ -44,17 +50,18 @@ without a speech model loaded (medians of three interleaved runs per build):
 
 | Metric | Approved main | FluentDesign2 |
 | --- | --- | --- |
-| Total working set | 37.20 MiB | 37.43 MiB |
-| Private working set | 15.50 MiB | 15.54 MiB |
+| Total working set | 37.16 MiB | 37.54 MiB |
+| Private working set | 15.46 MiB | 15.55 MiB |
 | Measured idle CPU, one core | 0.0% | 0.0% |
-| PDF-ready startup | 252 ms | 260 ms |
-| Theme change to presentation | 17.6 ms | 33.2 ms |
+| PDF-ready startup | 235 ms | 274 ms |
+| Theme change to presentation | 33.0 ms | 33.3 ms |
 | Executable size | 5.19 MiB | 5.20 MiB |
 
-Compared with approved main (`bb0f7bc`), the redesign adds 18 KiB to the executable
-and about one display frame to theme switching in this test. Private working set
-increases by 0.04 MiB, with no measured idle-CPU increase. Larger PDFs and loaded
-speech models have their own memory requirements.
+Compared with approved main (`bb0f7bc`), the redesign adds 19 KiB to the executable.
+Private working set increases by 0.09 MiB, with no measured idle-CPU increase.
+Startup is 39 ms longer in this test; theme presentation remains within the same
+display-frame interval. Larger PDFs and loaded speech models have their own memory
+requirements.
 
 ## Run and build
 
@@ -119,8 +126,8 @@ it. Its width is saved; shrinking the window preserves room for the reader.
 The filename sits at the upper right. PDF navigation shares the top toolbar
 on wide windows and wraps on smaller ones. Dropdowns and the page counter are
 vertically aligned. The playback footer stays compact and expands only when
-status messages or voice names need wrapping; the theme button shows the
-current light/dark mode.
+status messages need wrapping; playback is centered and speed stays on the right.
+The theme icon toggles light/dark mode, and tooltips identify the icon-only actions.
 
 Double-click a word to read from it. KeySpeak prepares all speakable
 sentences on the **current page, previous page, and next two pages** in the

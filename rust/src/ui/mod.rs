@@ -62,9 +62,7 @@ const SPLITTER: i32 = 126;
 const PREV_SENTENCE: i32 = 130;
 const PLAY: i32 = 131;
 const NEXT_SENTENCE: i32 = 132;
-const SCRUB: i32 = 133;
 const SPEED: i32 = 134;
-const SENTENCE_LABEL: i32 = 135;
 const SPEED_LABEL: i32 = 136;
 const STATUS: i32 = 137;
 const EDITOR: i32 = 140;
@@ -354,25 +352,21 @@ impl App {
                 return 22;
             }
             let previous = SelectObject(dc, self.font);
-            let mut height = 0;
-            for (id, width) in [(STATUS, 320), (SPEED_LABEL, 205)] {
-                let value = wide(&text(self.h(id)));
-                let mut bounds = RECT {
-                    right: self.u(width),
-                    ..Default::default()
-                };
-                DrawTextW(
-                    dc,
-                    value.as_ptr(),
-                    (value.len() - 1) as i32,
-                    &mut bounds,
-                    DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX,
-                );
-                height = height.max(bounds.bottom);
-            }
+            let value = wide(&text(self.h(STATUS)));
+            let mut bounds = RECT {
+                right: ((client(self.hwnd).right - self.u(346)) / 2 - self.u(42)).max(1),
+                ..Default::default()
+            };
+            DrawTextW(
+                dc,
+                value.as_ptr(),
+                (value.len() - 1) as i32,
+                &mut bounds,
+                DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX,
+            );
             SelectObject(dc, previous);
             ReleaseDC(self.hwnd, dc);
-            ((height as f64 / self.scale).ceil() as i32).clamp(22, 44)
+            ((bounds.bottom as f64 / self.scale).ceil() as i32).clamp(22, 44)
         }
     }
     fn refresh_footer(&self) {
@@ -491,12 +485,50 @@ impl App {
             self.controls
                 .insert(id, button(self.hwnd, name, id, self.font)?);
         }
+        unsafe {
+            let tooltip = CreateWindowExW(
+                WS_EX_TOPMOST,
+                windows::core::w!("tooltips_class32").as_ptr(),
+                std::ptr::null(),
+                WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                self.hwnd,
+                std::ptr::null_mut(),
+                GetModuleHandleW(std::ptr::null()),
+                std::ptr::null(),
+            );
+            anyhow::ensure!(!tooltip.is_null(), "Could not create toolbar tooltips");
+            for (id, name) in [
+                (LIBRARY, windows::core::w!("Show/hide library")),
+                (OPEN, windows::core::w!("Open PDF")),
+                (VOICES, windows::core::w!("Voices & audio")),
+                (RULES, windows::core::w!("Speech rules")),
+                (THEME, windows::core::w!("Toggle light/dark mode")),
+                (OPTIONS, windows::core::w!("Settings")),
+                (CLOSE_PDF, windows::core::w!("Close PDF")),
+            ] {
+                let info = TTTOOLINFOW {
+                    cbSize: std::mem::size_of::<TTTOOLINFOW>() as u32,
+                    uFlags: TTF_IDISHWND | TTF_SUBCLASS,
+                    hwnd: self.hwnd,
+                    uId: self.h(id) as usize,
+                    lpszText: name.as_ptr() as *mut u16,
+                    ..Default::default()
+                };
+                anyhow::ensure!(
+                    SendMessageW(tooltip, TTM_ADDTOOLW, 0, &info as *const _ as isize) != 0,
+                    "Could not register toolbar tooltip"
+                );
+            }
+        }
         for (id, value) in [
             (TITLE, "Open a PDF to begin"),
             (TOTAL, "/ 0"),
             (ZOOM_LABEL, ""),
             (CONTENTS_TITLE, "Contents & bookmarks"),
-            (SENTENCE_LABEL, "Sentence 0 / 0"),
             (SPEED_LABEL, ""),
             (STATUS, "Ready"),
             (NOTE_STATUS, "Draft saved"),
@@ -516,7 +548,7 @@ impl App {
                         | windows_sys::Win32::System::SystemServices::SS_CENTERIMAGE)
                         as isize,
             );
-            for id in [TOTAL, ZOOM_LABEL] {
+            for id in [TOTAL, ZOOM_LABEL, SPEED_LABEL] {
                 SetWindowLongPtrW(
                     self.h(id),
                     GWL_STYLE,
@@ -553,19 +585,17 @@ impl App {
                 )?,
             );
         }
-        for id in [SCRUB, SPEED] {
-            self.controls.insert(
-                id,
-                child(
-                    self.hwnd,
-                    "msctls_trackbar32",
-                    "",
-                    id,
-                    WS_TABSTOP | TBS_HORZ,
-                    self.font,
-                )?,
-            );
-        }
+        self.controls.insert(
+            SPEED,
+            child(
+                self.hwnd,
+                "msctls_trackbar32",
+                "",
+                SPEED,
+                WS_TABSTOP | TBS_HORZ,
+                self.font,
+            )?,
+        );
         let splitter = child(
             self.hwnd,
             "STATIC",
@@ -677,14 +707,14 @@ impl App {
         let (w, h) = (r.right, r.bottom);
         let mut x = self.u(8);
         for (id, width) in [
-            (LIBRARY, 92),
+            (LIBRARY, 36),
             (MODE, 142),
-            (OPEN, 80),
-            (VOICES, 90),
-            (RULES, 80),
-            (THEME, 116),
-            (OPTIONS, 104),
-            (CLOSE_PDF, 80),
+            (OPEN, 36),
+            (VOICES, 36),
+            (RULES, 36),
+            (THEME, 36),
+            (OPTIONS, 36),
+            (CLOSE_PDF, 36),
         ] {
             pos_centered(
                 self.h(id),
@@ -745,7 +775,8 @@ impl App {
         });
         let side_top = body_y + self.u(3);
         self.footer_text_height = self.measure_footer_text();
-        let bottom = h - self.u(48 + self.footer_text_height);
+        let footer_height = self.footer_text_height.max(34);
+        let bottom = h - self.u(16 + footer_height);
         for id in [BOOKS, CONTENTS, CONTENTS_TITLE, BOOKMARK, CACHE, SPLITTER] {
             show(self.h(id), self.sidebar);
         }
@@ -879,35 +910,40 @@ impl App {
             self.u(24),
         );
         show(self.h(NOTE_STATUS), self.notepad);
-        let y = bottom + self.u(9);
+        let y = bottom + self.u(8);
+        let player_left = (w - self.u(346)) / 2;
         for (id, x, width) in [
-            (PREV_SENTENCE, 8, 137),
-            (PLAY, 151, 72),
-            (NEXT_SENTENCE, 229, 125),
+            (PREV_SENTENCE, 0, 137),
+            (PLAY, 143, 72),
+            (NEXT_SENTENCE, 221, 125),
         ] {
-            pos(self.h(id), self.u(x), y, self.u(width), self.u(34));
+            pos(
+                self.h(id),
+                player_left + self.u(x),
+                y + self.u((footer_height - 34) / 2),
+                self.u(width),
+                self.u(34),
+            );
         }
-        pos(self.h(SCRUB), self.u(365), y, w - self.u(600), self.u(30));
         pos(
-            self.h(SENTENCE_LABEL),
-            self.u(370),
-            y + self.u(35),
-            w - self.u(600),
-            self.u(22),
+            self.h(SPEED),
+            w - self.u(172),
+            y + self.u((footer_height - 30) / 2),
+            self.u(100),
+            self.u(30),
         );
-        pos(self.h(SPEED), w - self.u(220), y, self.u(205), self.u(30));
         pos(
             self.h(SPEED_LABEL),
-            w - self.u(220),
-            y + self.u(35),
-            self.u(205),
-            self.u(self.footer_text_height),
+            w - self.u(66),
+            y + self.u((footer_height - 30) / 2),
+            self.u(54),
+            self.u(30),
         );
         pos(
             self.h(STATUS),
             self.u(30),
-            y + self.u(35),
-            self.u(320),
+            y + self.u((footer_height - self.footer_text_height) / 2),
+            (player_left - self.u(42)).max(1),
             self.u(self.footer_text_height),
         );
         unsafe {
@@ -1733,20 +1769,6 @@ unsafe extern "system" fn window_proc(
                         SetTimer(hwnd, TIMER_SPEED, 350, None);
                     }
                     r
-                } else if lparam as HWND == app.h(SCRUB) {
-                    let index = track_position(app.h(SCRUB)).max(0) as usize;
-                    if index != app.sentence {
-                        app.sentence = index;
-                        app.start_word = 0;
-                        app.active_word = None;
-                        if app.playing {
-                            SetTimer(hwnd, TIMER_SPEED, 200, None);
-                        } else {
-                            app.highlight(0);
-                        }
-                        app.update_player();
-                    }
-                    Ok(())
                 } else {
                     Ok(())
                 }

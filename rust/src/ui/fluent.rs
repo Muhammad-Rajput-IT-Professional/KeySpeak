@@ -657,7 +657,7 @@ pub(super) fn background(hwnd: HWND) -> COLORREF {
                         p.error
                     };
                 }
-                super::SENTENCE_LABEL | super::SPEED_LABEL | super::NOTE_STATUS => {
+                super::SPEED_LABEL | super::NOTE_STATUS => {
                     return p.surface;
                 }
                 _ => {}
@@ -694,9 +694,10 @@ pub(super) fn erase(hwnd: HWND, dc: HDC) {
             return;
         }
         let play = GetDlgItem(hwnd, super::PLAY);
+        let status = GetDlgItem(hwnd, super::STATUS);
         let footer = RECT {
             left: unit(hwnd, 4),
-            top: relative(hwnd, play).top - unit(hwnd, 4),
+            top: relative(hwnd, play).top.min(relative(hwnd, status).top) - unit(hwnd, 4),
             right: bounds.right - unit(hwnd, 4),
             bottom: bounds.bottom - unit(hwnd, 4),
         };
@@ -722,7 +723,6 @@ pub(super) fn erase(hwnd: HWND, dc: HDC) {
                 rounded(dc, &card, p.surface, p.subtle_stroke, unit(hwnd, 8));
             }
         }
-        let status = GetDlgItem(hwnd, super::STATUS);
         let mut badge = relative(hwnd, status);
         badge.left -= unit(hwnd, 20);
         badge.right += unit(hwnd, 4);
@@ -1041,9 +1041,25 @@ fn paint_control(hwnd: HWND, dc: HDC, kind: usize) {
         text_bounds.left += unit(hwnd, 6);
         text_bounds.right -= unit(hwnd, if kind == 2 { 28 } else { 6 });
         if let Some((code, color, tile)) = control_icon(hwnd) {
+            let icon_only = kind == 1
+                && matches!(
+                    GetDlgCtrlID(hwnd),
+                    super::LIBRARY
+                        | super::OPEN
+                        | super::VOICES
+                        | super::RULES
+                        | super::THEME
+                        | super::OPTIONS
+                        | super::CLOSE_PDF
+                );
+            let icon_left = if icon_only {
+                (bounds.right - unit(hwnd, 20)) / 2
+            } else {
+                unit(hwnd, 8)
+            };
             let mut icon = RECT {
-                left: unit(hwnd, 8),
-                right: unit(hwnd, 28),
+                left: icon_left,
+                right: icon_left + unit(hwnd, 20),
                 top: (bounds.bottom - unit(hwnd, 20)) / 2,
                 bottom: (bounds.bottom + unit(hwnd, 20)) / 2,
             };
@@ -1063,6 +1079,10 @@ fn paint_control(hwnd: HWND, dc: HDC, kind: usize) {
                     foreground
                 },
             );
+            if icon_only {
+                focus(dc, hwnd, &bounds);
+                return;
+            }
             text_bounds.left = unit(hwnd, 34);
         }
         caption(

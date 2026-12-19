@@ -114,29 +114,8 @@ impl App {
                 "Play"
             },
         );
-        set_text(
-            self.h(SENTENCE_LABEL),
-            &format!(
-                "Sentence {} / {}",
-                if self.sentences.is_empty() {
-                    0
-                } else {
-                    self.sentence + 1
-                },
-                self.sentences.len()
-            ),
-        );
-        set_text(
-            self.h(SPEED_LABEL),
-            &format!("{:.1}x | {}", self.speed, self.voice.name),
-        );
+        set_text(self.h(SPEED_LABEL), &format!("{:.1}x", self.speed));
         self.refresh_footer();
-        track_set(
-            self.h(SCRUB),
-            self.sentence,
-            self.sentences.len().saturating_sub(1),
-        );
-        enable(self.h(SCRUB), self.sentences.len() > 1);
     }
 
     pub(super) fn stop(&mut self) {

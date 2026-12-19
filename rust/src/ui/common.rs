@@ -356,18 +356,6 @@ pub fn list_select(hwnd: HWND, index: usize) {
 pub fn track_position(hwnd: HWND) -> i32 {
     unsafe { SendMessageW(hwnd, WM_USER, 0, 0) as i32 }
 }
-pub fn track_set(hwnd: HWND, index: usize, maximum: usize) {
-    unsafe {
-        SendMessageW(
-            hwnd,
-            TBM_SETRANGEMAX,
-            0,
-            maximum.max(1).min(i32::MAX as usize) as isize,
-        );
-        SendMessageW(hwnd, TBM_SETPOS, 1, index as isize);
-    }
-}
-
 pub fn file_dialog(owner: HWND, save: bool, kind: &str) -> Option<PathBuf> {
     let filter = wide(match kind {
         "pdf" => "PDF files\0*.pdf\0All files\0*.*\0\0",
