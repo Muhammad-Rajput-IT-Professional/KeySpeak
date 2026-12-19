@@ -5,22 +5,29 @@ frontend and backend are Rust, using native Win32 controls, PDFium, Windows
 audio playback, and sherpa-onnx CPU inference. No Python, .NET, WinUI, browser,
 or WebView is required at runtime.
 
-## Fluent design branch
+## FluentDesign2
 
-`fluent-design` applies [Fluent 2](https://fluent2.microsoft.design/) styling
-without changing the Rust frontend/backend or adding a WinUI, XAML, .NET or
-browser runtime. It uses layered neutral surfaces, rounded controls and panels,
-Segoe UI Variable typography (Segoe UI fallback), a restrained blue accent,
-clear keyboard focus, and compact inline information/error feedback.
+The approved first Fluent design is merged into `main`. `FluentDesign2` takes
+visual inspiration from [PowerToys Settings](https://github.com/microsoft/PowerToys):
+an ambient blue/green/plum gradient, colored navigation icons, layered cards,
+rounded dropdown rows, and switch-style settings controls. The empty reader has
+a welcome card; the PDF toolbar stays compact and normal reading feedback blends
+with the footer. Windows supplies the Segoe Fluent Icons font, with a Segoe MDL2
+fallback. No PowerToys artwork or source code is bundled.
+
+Both frontend and backend remain Rust, with no WinUI, XAML, .NET or browser
+runtime added. The original native controls still own input, keyboard navigation,
+selection and accessibility. Fonts are cached by display scale, and drawing is
+event-driven rather than a continuous animation loop.
 Windows 11 manages the rounded window corners and Mica-style title-bar backdrop;
 older Windows versions keep solid native chrome. High-contrast mode uses Windows
-system colors.
+system colors and disables the decorative gradient.
 
 The draggable sidebar, compact responsive PDF toolbar, native keyboard controls,
 dialog scrolling and read-along popup remain in place. Rendering is event-driven,
 not a continuous animation loop; speech, PDF rendering, model storage and user
-profiles are unchanged. The stable release linked below is from `main`; build
-this branch with `KeySpeak.bat` to use the Fluent version.
+profiles are unchanged. The published `v1.0.0` installers predate both Fluent
+designs; build this branch with `KeySpeak.bat` to use `FluentDesign2`.
 
 Design references:
 [Windows app structure](https://learn.microsoft.com/en-us/windows/apps/develop/ui/windows-app-sdk-app-structure),
@@ -29,24 +36,25 @@ Design references:
 [layout](https://fluent2.microsoft.design/layout) and
 [design tokens](https://fluent2.microsoft.design/design-tokens).
 
-Both architectures pass 59 active Rust tests, formatting, strict Clippy, native
+Both architectures pass 60 active Rust tests, formatting, strict Clippy, native
 layout/scrolling checks and the Kokoro read-along keyboard/focus checks.
 
 Measured on an ARM64 PC with the same two-page sample PDF and window size,
 without a speech model loaded (medians of three interleaved runs per build):
 
-| Metric | Stable | Fluent |
+| Metric | Approved main | FluentDesign2 |
 | --- | --- | --- |
-| Total working set | 37.40 MiB | 37.29 MiB |
-| Private working set | 15.43 MiB | 15.46 MiB |
+| Total working set | 37.20 MiB | 37.43 MiB |
+| Private working set | 15.50 MiB | 15.54 MiB |
 | Measured idle CPU, one core | 0.0% | 0.0% |
-| PDF-ready startup | 207 ms | 212 ms |
-| Theme change to presentation | 16.8 ms | 32.5 ms |
-| Executable size | 5.17 MiB | 5.19 MiB |
+| PDF-ready startup | 252 ms | 260 ms |
+| Theme change to presentation | 17.6 ms | 33.2 ms |
+| Executable size | 5.19 MiB | 5.20 MiB |
 
-The design adds about 17 KB to the executable and one display frame to theme
-switching in this test, without a material memory or idle-CPU increase. Larger
-PDFs and loaded speech models have their own memory requirements.
+Compared with approved main (`bb0f7bc`), the redesign adds 18 KiB to the executable
+and about one display frame to theme switching in this test. Private working set
+increases by 0.04 MiB, with no measured idle-CPU increase. Larger PDFs and loaded
+speech models have their own memory requirements.
 
 ## Run and build
 

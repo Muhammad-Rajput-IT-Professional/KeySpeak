@@ -237,21 +237,11 @@ impl App {
     fn paint_canvas(&self, dc: HDC) {
         unsafe {
             let r = client(self.canvas);
-            let brush = CreateSolidBrush(if self.dark { 0x101010 } else { 0xd8d8d8 });
+            let brush = CreateSolidBrush(fluent::colors().panel);
             FillRect(dc, &r, brush);
             DeleteObject(brush);
             if self.sizes.is_empty() {
-                SetBkMode(dc, TRANSPARENT as i32);
-                SetTextColor(dc, if self.dark { 0xd0d0d0 } else { 0x333333 });
-                SelectObject(dc, self.font);
-                let mut area = r;
-                DrawTextW(
-                    dc,
-                    wide("Open a PDF, or switch to Notepad to read your own text.").as_ptr(),
-                    -1,
-                    &mut area,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                );
+                fluent::welcome(self.canvas, dc);
             }
             for layout in &self.layouts {
                 let (x, y) = (layout.x - self.scroll_x, layout.y - self.scroll_y);
@@ -464,6 +454,18 @@ pub(super) unsafe extern "system" fn window_proc(
     let result = unsafe { dispatch_window_message(hwnd, message, wparam, lparam) };
     if matches!(message, WM_MOUSEWHEEL | WM_VSCROLL | WM_HSCROLL) {
         flush_paint(hwnd);
+    }
+    if matches!(
+        message,
+        WM_NCPAINT
+            | WM_PAINT
+            | WM_NCMOUSEMOVE
+            | WM_NCLBUTTONUP
+            | WM_MOUSEWHEEL
+            | WM_VSCROLL
+            | WM_HSCROLL
+    ) {
+        fluent::scrollbars(hwnd);
     }
     result
 }

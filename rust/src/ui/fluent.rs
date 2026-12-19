@@ -1,10 +1,14 @@
 use super::common::*;
-use std::{cell::Cell, ffi::c_void};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    ffi::c_void,
+};
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::{Dwm::*, Gdi::*},
     UI::{
-        Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
+        Accessibility::*,
         Controls::*,
         HiDpi::GetDpiForWindow,
         Input::KeyboardAndMouse::*,
@@ -50,18 +54,18 @@ impl Palette {
         if dark {
             Self {
                 chrome: rgb(0x202020),
-                panel: rgb(0x272727),
-                surface: rgb(0x2d2d2d),
-                hover: rgb(0x383838),
-                pressed: rgb(0x323232),
-                stroke: rgb(0x525252),
-                subtle_stroke: rgb(0x3d3d3d),
+                panel: rgb(0x24262c),
+                surface: rgb(0x292c35),
+                hover: rgb(0x353a46),
+                pressed: rgb(0x2f333d),
+                stroke: rgb(0x4b505d),
+                subtle_stroke: rgb(0x373c47),
                 text: rgb(0xffffff),
                 muted: rgb(0xd6d6d6),
                 disabled: rgb(0x808080),
-                accent: rgb(0x479ef5),
-                accent_hover: rgb(0x62abf5),
-                accent_pressed: rgb(0x2886de),
+                accent: rgb(0x60cdff),
+                accent_hover: rgb(0x7ad6ff),
+                accent_pressed: rgb(0x42b9ef),
                 on_accent: rgb(0x000000),
                 info: rgb(0x203e55),
                 error: rgb(0x442726),
@@ -70,13 +74,13 @@ impl Palette {
             }
         } else {
             Self {
-                chrome: rgb(0xf3f3f3),
-                panel: rgb(0xf9f9f9),
+                chrome: rgb(0xf3f5fa),
+                panel: rgb(0xf6f7fb),
                 surface: rgb(0xffffff),
-                hover: rgb(0xf5f5f5),
-                pressed: rgb(0xebebeb),
-                stroke: rgb(0xd1d1d1),
-                subtle_stroke: rgb(0xe5e5e5),
+                hover: rgb(0xf0f3fa),
+                pressed: rgb(0xe8edf6),
+                stroke: rgb(0xcbd2df),
+                subtle_stroke: rgb(0xe1e5ef),
                 text: rgb(0x242424),
                 muted: rgb(0x616161),
                 disabled: rgb(0x9e9e9e),
@@ -95,6 +99,7 @@ impl Palette {
 
 thread_local! {
     static COLORS: Cell<Palette> = const { Cell::new(Palette::standard(false)) };
+    static VISUAL_FONTS: RefCell<BTreeMap<(u32, bool), HFONT>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 pub(super) fn colors() -> Palette {
@@ -207,6 +212,360 @@ fn fill(dc: HDC, bounds: &RECT, color: COLORREF) {
     }
 }
 
+pub(super) fn backdrop(dc: HDC, bounds: &RECT) {
+    let p = colors();
+    fill(dc, bounds, p.chrome);
+    if p.high_contrast || bounds.right <= bounds.left || bounds.bottom <= bounds.top {
+        return;
+    }
+    let dark = p.chrome == Palette::standard(true).chrome;
+    let colors = if dark {
+        [
+            0x202020, 0x1d2638, 0x202020, 0x1d2827, 0x23283d, 0x28232e, 0x1c2923, 0x202635,
+            0x302529,
+        ]
+    } else {
+        [
+            0xf5f6fa, 0xe9effb, 0xf5f5fa, 0xecf5f0, 0xeceafa, 0xf7edf3, 0xeaf4ee, 0xedf0fb,
+            0xfaeef0,
+        ]
+    };
+    let vertices: [TRIVERTEX; 9] = std::array::from_fn(|index| {
+        let color = rgb(colors[index]);
+        TRIVERTEX {
+            x: bounds.left + (index % 3) as i32 * (bounds.right - bounds.left) / 2,
+            y: bounds.top + (index / 3) as i32 * (bounds.bottom - bounds.top) / 2,
+            Red: ((color & 255) << 8) as u16,
+            Green: (((color >> 8) & 255) << 8) as u16,
+            Blue: (((color >> 16) & 255) << 8) as u16,
+            Alpha: 0,
+        }
+    });
+    let triangles: [GRADIENT_TRIANGLE; 8] = std::array::from_fn(|index| {
+        let cell = index / 2;
+        let first = (cell / 2 * 3 + cell % 2) as u32;
+        if index % 2 == 0 {
+            GRADIENT_TRIANGLE {
+                Vertex1: first,
+                Vertex2: first + 1,
+                Vertex3: first + 4,
+            }
+        } else {
+            GRADIENT_TRIANGLE {
+                Vertex1: first,
+                Vertex2: first + 4,
+                Vertex3: first + 3,
+            }
+        }
+    });
+    unsafe {
+        GradientFill(
+            dc,
+            vertices.as_ptr(),
+            9,
+            triangles.as_ptr().cast(),
+            8,
+            GRADIENT_FILL_TRIANGLE,
+        );
+    }
+}
+
+pub(super) fn child_background(hwnd: HWND, dc: HDC) {
+    let color = background(hwnd);
+    let parent = unsafe { GetParent(hwnd) };
+    if color == colors().chrome && !parent.is_null() {
+        let origin = relative(parent, hwnd);
+        unsafe {
+            let saved = SaveDC(dc);
+            SetViewportOrgEx(dc, -origin.left, -origin.top, std::ptr::null_mut());
+            backdrop(dc, &client(parent));
+            RestoreDC(dc, saved);
+        }
+    } else {
+        fill(dc, &client(hwnd), color);
+    }
+}
+
+fn visual_font(hwnd: HWND, heading: bool) -> HFONT {
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+    VISUAL_FONTS.with(|cache| {
+        *cache
+            .borrow_mut()
+            .entry((dpi, heading))
+            .or_insert_with(|| unsafe {
+                if heading {
+                    let mut description = LOGFONTW::default();
+                    let font = SendMessageW(GetParent(hwnd), WM_GETFONT, 0, 0) as HFONT;
+                    if !font.is_null() {
+                        GetObjectW(
+                            font,
+                            std::mem::size_of::<LOGFONTW>() as i32,
+                            (&mut description as *mut LOGFONTW).cast(),
+                        );
+                    } else {
+                        let face = wide("Segoe UI");
+                        description.lfFaceName[..face.len()].copy_from_slice(&face);
+                    }
+                    description.lfHeight = -(28 * dpi as i32 + 48) / 96;
+                    description.lfWeight = FW_SEMIBOLD as i32;
+                    CreateFontIndirectW(&description)
+                } else {
+                    let create = |family: &str| {
+                        CreateFontW(
+                            -(16 * dpi as i32 + 48) / 96,
+                            0,
+                            0,
+                            0,
+                            FW_NORMAL as i32,
+                            0,
+                            0,
+                            0,
+                            DEFAULT_CHARSET as u32,
+                            OUT_DEFAULT_PRECIS as u32,
+                            CLIP_DEFAULT_PRECIS as u32,
+                            CLEARTYPE_QUALITY as u32,
+                            DEFAULT_PITCH as u32,
+                            wide(family).as_ptr(),
+                        )
+                    };
+                    let font = create("Segoe Fluent Icons");
+                    let dc = GetDC(hwnd);
+                    let old = SelectObject(dc, font);
+                    let mut family = [0u16; 64];
+                    let length =
+                        GetTextFaceW(dc, family.len() as i32, family.as_mut_ptr()).max(0) as usize;
+                    SelectObject(dc, old);
+                    ReleaseDC(hwnd, dc);
+                    if String::from_utf16_lossy(&family[..length]).trim_end_matches('\0')
+                        == "Segoe Fluent Icons"
+                    {
+                        font
+                    } else {
+                        DeleteObject(font);
+                        create("Segoe MDL2 Assets")
+                    }
+                }
+            })
+    })
+}
+
+pub(super) fn cleanup_fonts() {
+    VISUAL_FONTS.with(|cache| {
+        for (_, font) in std::mem::take(&mut *cache.borrow_mut()) {
+            unsafe {
+                DeleteObject(font);
+            }
+        }
+    });
+}
+
+pub(super) fn scrollbars(hwnd: HWND) {
+    let p = colors();
+    if p.high_contrast {
+        return;
+    }
+    unsafe {
+        let dc = GetWindowDC(hwnd);
+        if dc.is_null() {
+            return;
+        }
+        let saved = SaveDC(dc);
+        let mut window = RECT::default();
+        GetWindowRect(hwnd, &mut window);
+        for (object, vertical) in [(OBJID_VSCROLL, true), (OBJID_HSCROLL, false)] {
+            let mut info = SCROLLBARINFO {
+                cbSize: std::mem::size_of::<SCROLLBARINFO>() as u32,
+                ..Default::default()
+            };
+            if GetScrollBarInfo(hwnd, object, &mut info) == 0
+                || info.rgstate[0] & STATE_SYSTEM_INVISIBLE != 0
+            {
+                continue;
+            }
+            let mut track = info.rcScrollBar;
+            OffsetRect(&mut track, -window.left, -window.top);
+            fill(dc, &track, p.panel);
+            let mut thumb = track;
+            if vertical {
+                thumb.left += unit(hwnd, 5);
+                thumb.right -= unit(hwnd, 5);
+                thumb.top = track.top + info.xyThumbTop;
+                thumb.bottom = track.top + info.xyThumbBottom;
+            } else {
+                thumb.top += unit(hwnd, 5);
+                thumb.bottom -= unit(hwnd, 5);
+                thumb.left = track.left + info.xyThumbTop;
+                thumb.right = track.left + info.xyThumbBottom;
+            }
+            if thumb.right > thumb.left && thumb.bottom > thumb.top {
+                rounded(dc, &thumb, p.stroke, p.stroke, unit(hwnd, 3));
+            }
+            let mut first = track;
+            let mut last = track;
+            if vertical {
+                first.bottom = first.top + info.dxyLineButton;
+                last.top = last.bottom - info.dxyLineButton;
+            } else {
+                first.right = first.left + info.dxyLineButton;
+                last.left = last.right - info.dxyLineButton;
+            }
+            glyph(
+                dc,
+                hwnd,
+                if vertical { 0xe70e } else { 0xe76b },
+                &mut first,
+                p.muted,
+            );
+            glyph(
+                dc,
+                hwnd,
+                if vertical { 0xe70d } else { 0xe76c },
+                &mut last,
+                p.muted,
+            );
+        }
+        RestoreDC(dc, saved);
+        ReleaseDC(hwnd, dc);
+    }
+}
+
+fn glyph(dc: HDC, hwnd: HWND, code: u16, bounds: &mut RECT, color: COLORREF) {
+    unsafe {
+        let old = SelectObject(dc, visual_font(hwnd, false));
+        SetBkMode(dc, TRANSPARENT as i32);
+        SetTextColor(dc, color);
+        DrawTextW(
+            dc,
+            &code,
+            1,
+            bounds,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        SelectObject(dc, old);
+    }
+}
+
+fn control_icon(hwnd: HWND) -> Option<(u16, COLORREF, bool)> {
+    let p = colors();
+    let id = unsafe { GetDlgCtrlID(hwnd) };
+    let value = text(hwnd);
+    let (code, color, tile) = match id {
+        super::LIBRARY => (0xe7bc, 0x168ac5, true),
+        super::MODE => (
+            if value.contains("Notepad") {
+                0xe70f
+            } else {
+                0xe7c3
+            },
+            0x168ac5,
+            true,
+        ),
+        super::OPEN => (0xe8e5, 0x0078d4, true),
+        super::VOICES => (0xe7f6, 0x8661c5, true),
+        super::RULES => (0xe794, 0xc18125, true),
+        super::OPTIONS => (0xe713, 0x59758f, true),
+        super::CLOSE_PDF => (0xe711, 0, false),
+        super::THEME => (
+            if value.starts_with("Dark") {
+                0xe793
+            } else {
+                0xe790
+            },
+            0,
+            false,
+        ),
+        super::PLAY => (
+            if value.contains("Pause") {
+                0xe769
+            } else {
+                0xe768
+            },
+            0,
+            false,
+        ),
+        206 | 233 => (0xe768, 0, false),
+        207 => (0xe896, 0, false),
+        211 => (0xe72c, 0, false),
+        228 => (0xe74e, 0, false),
+        _ => return None,
+    };
+    Some((
+        code,
+        if tile && !p.high_contrast {
+            rgb(color)
+        } else {
+            p.muted
+        },
+        tile && !p.high_contrast,
+    ))
+}
+
+pub(super) fn welcome(hwnd: HWND, dc: HDC) {
+    let p = colors();
+    let bounds = client(hwnd);
+    backdrop(dc, &bounds);
+    let width = (bounds.right - unit(hwnd, 48)).min(unit(hwnd, 560));
+    let x = (bounds.right - width) / 2;
+    let y = (bounds.bottom / 2 - unit(hwnd, 125)).max(unit(hwnd, 16));
+    let card = RECT {
+        left: x,
+        top: y,
+        right: x + width,
+        bottom: y + unit(hwnd, 250),
+    };
+    rounded(dc, &card, p.surface, p.subtle_stroke, unit(hwnd, 12));
+    let mut icon = RECT {
+        left: x + unit(hwnd, 24),
+        top: y + unit(hwnd, 24),
+        right: x + unit(hwnd, 64),
+        bottom: y + unit(hwnd, 64),
+    };
+    rounded(dc, &icon, p.accent, p.accent, unit(hwnd, 10));
+    glyph(dc, hwnd, 0xe736, &mut icon, p.on_accent);
+    unsafe {
+        let font = SelectObject(dc, visual_font(hwnd, true));
+        SetBkMode(dc, TRANSPARENT as i32);
+        SetTextColor(dc, p.text);
+        let mut title = RECT {
+            left: x + unit(hwnd, 24),
+            top: y + unit(hwnd, 78),
+            right: card.right - unit(hwnd, 24),
+            bottom: y + unit(hwnd, 122),
+        };
+        DrawTextW(
+            dc,
+            wide("Make room for a good read.").as_ptr(),
+            -1,
+            &mut title,
+            DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
+        SelectObject(dc, font);
+    }
+    let parent = unsafe { GetParent(hwnd) };
+    let label = unsafe { GetDlgItem(parent, super::STATUS) };
+    for (offset, value, color) in [
+        (
+            130,
+            "Open a PDF or choose Notepad to write something.",
+            p.muted,
+        ),
+        (174, "Your documents. Your voices. Your own pace.", p.text),
+        (
+            205,
+            "Tip: click any PDF word to start reading from it.",
+            p.muted,
+        ),
+    ] {
+        let mut line = RECT {
+            left: x + unit(hwnd, 24),
+            top: y + unit(hwnd, offset),
+            right: card.right - unit(hwnd, 24),
+            bottom: y + unit(hwnd, offset + 24),
+        };
+        caption(dc, label, value, &mut line, color, DT_LEFT);
+    }
+}
+
 fn rounded(dc: HDC, bounds: &RECT, background: COLORREF, stroke: COLORREF, radius: i32) {
     unsafe {
         let brush = SelectObject(dc, GetStockObject(DC_BRUSH));
@@ -315,9 +674,23 @@ pub(super) fn background(hwnd: HWND) -> COLORREF {
 pub(super) fn erase(hwnd: HWND, dc: HDC) {
     let p = colors();
     let bounds = client(hwnd);
-    fill(dc, &bounds, p.chrome);
+    backdrop(dc, &bounds);
     unsafe {
         if GetPropW(hwnd, SHELL.as_ptr()).is_null() {
+            let mut child = GetWindow(hwnd, GW_CHILD);
+            while !child.is_null() {
+                let mut class = [0u16; 32];
+                let len =
+                    GetClassNameW(child, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+                if IsWindowVisible(child) != 0
+                    && String::from_utf16_lossy(&class[..len]) == "LISTBOX"
+                {
+                    let mut card = relative(hwnd, child);
+                    InflateRect(&mut card, unit(hwnd, 3), unit(hwnd, 3));
+                    rounded(dc, &card, p.surface, p.subtle_stroke, unit(hwnd, 8));
+                }
+                child = GetWindow(child, GW_HWNDNEXT);
+            }
             return;
         }
         let play = GetDlgItem(hwnd, super::PLAY);
@@ -410,12 +783,22 @@ pub(super) fn draw_list(item: &DRAWITEMSTRUCT) {
     }
     if item.itemID != u32::MAX {
         unsafe {
-            let len = SendMessageW(hwnd, LB_GETTEXTLEN, item.itemID as usize, 0);
+            let combo = item.CtlType == ODT_COMBOBOX;
+            let len = SendMessageW(
+                hwnd,
+                if combo {
+                    CB_GETLBTEXTLEN
+                } else {
+                    LB_GETTEXTLEN
+                },
+                item.itemID as usize,
+                0,
+            );
             if (0..=65536).contains(&len) {
                 let mut value = vec![0u16; len as usize + 1];
                 SendMessageW(
                     hwnd,
-                    LB_GETTEXT,
+                    if combo { CB_GETLBTEXT } else { LB_GETTEXT },
                     item.itemID as usize,
                     value.as_mut_ptr() as isize,
                 );
@@ -447,10 +830,11 @@ pub(super) fn install(hwnd: HWND, class: &str) {
     let kind = match class {
         "BUTTON" => {
             let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32 & BS_TYPEMASK as u32;
-            if style != BS_PUSHBUTTON as u32 && style != BS_DEFPUSHBUTTON as u32 {
-                return;
+            match style {
+                value if value == BS_PUSHBUTTON as u32 || value == BS_DEFPUSHBUTTON as u32 => 1,
+                value if value == BS_AUTOCHECKBOX as u32 => 4,
+                _ => return,
             }
-            1
         }
         "COMBOBOX" => 2,
         "msctls_trackbar32" => 3,
@@ -507,8 +891,58 @@ fn focus(dc: HDC, hwnd: HWND, bounds: &RECT) {
 fn paint_control(hwnd: HWND, dc: HDC, kind: usize) {
     let p = colors();
     let bounds = client(hwnd);
-    fill(dc, &bounds, background(hwnd));
+    child_background(hwnd, dc);
     unsafe {
+        if kind == 4 {
+            let enabled = IsWindowEnabled(hwnd) != 0;
+            let on = SendMessageW(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED as isize;
+            rounded(dc, &bounds, p.surface, p.subtle_stroke, unit(hwnd, 4));
+            let mut label = bounds;
+            label.left += unit(hwnd, 10);
+            label.right -= unit(hwnd, 60);
+            caption(
+                dc,
+                hwnd,
+                &text(hwnd),
+                &mut label,
+                if enabled { p.text } else { p.disabled },
+                DT_LEFT,
+            );
+            let track = RECT {
+                left: bounds.right - unit(hwnd, 50),
+                right: bounds.right - unit(hwnd, 10),
+                top: bounds.bottom / 2 - unit(hwnd, 10),
+                bottom: bounds.bottom / 2 + unit(hwnd, 10),
+            };
+            let active = enabled && on;
+            rounded(
+                dc,
+                &track,
+                if active { p.accent } else { p.surface },
+                if active { p.accent } else { p.muted },
+                unit(hwnd, 10),
+            );
+            let center = if on {
+                track.right - unit(hwnd, 10)
+            } else {
+                track.left + unit(hwnd, 10)
+            };
+            let knob = RECT {
+                left: center - unit(hwnd, 6),
+                right: center + unit(hwnd, 6),
+                top: bounds.bottom / 2 - unit(hwnd, 6),
+                bottom: bounds.bottom / 2 + unit(hwnd, 6),
+            };
+            rounded(
+                dc,
+                &knob,
+                if active { p.on_accent } else { p.muted },
+                if active { p.on_accent } else { p.muted },
+                unit(hwnd, 6),
+            );
+            focus(dc, hwnd, &bounds);
+            return;
+        }
         if kind == 3 {
             let mut channel = RECT::default();
             let mut thumb = RECT::default();
@@ -606,13 +1040,42 @@ fn paint_control(hwnd: HWND, dc: HDC, kind: usize) {
         let mut text_bounds = bounds;
         text_bounds.left += unit(hwnd, 6);
         text_bounds.right -= unit(hwnd, if kind == 2 { 28 } else { 6 });
+        if let Some((code, color, tile)) = control_icon(hwnd) {
+            let mut icon = RECT {
+                left: unit(hwnd, 8),
+                right: unit(hwnd, 28),
+                top: (bounds.bottom - unit(hwnd, 20)) / 2,
+                bottom: (bounds.bottom + unit(hwnd, 20)) / 2,
+            };
+            if tile && enabled {
+                rounded(dc, &icon, color, color, unit(hwnd, 4));
+            }
+            glyph(
+                dc,
+                hwnd,
+                code,
+                &mut icon,
+                if !enabled {
+                    p.disabled
+                } else if tile {
+                    rgb(0xffffff)
+                } else {
+                    foreground
+                },
+            );
+            text_bounds.left = unit(hwnd, 34);
+        }
         caption(
             dc,
             hwnd,
             &text(hwnd),
             &mut text_bounds,
             foreground,
-            if kind == 2 { DT_LEFT } else { DT_CENTER },
+            if kind == 2 || control_icon(hwnd).is_some() {
+                DT_LEFT
+            } else {
+                DT_CENTER
+            },
         );
         if kind == 2 {
             let x = bounds.right - unit(hwnd, 15);
@@ -694,6 +1157,7 @@ unsafe extern "system" fn control_proc(
                 | WM_KEYDOWN
                 | WM_KEYUP
                 | BM_SETSTATE
+                | BM_SETCHECK
                 | CB_SETCURSEL
                 | TBM_SETPOS
         ) {
@@ -746,7 +1210,7 @@ mod tests {
     }
 
     #[test]
-    fn styled_lists_keep_strings_and_checkboxes_keep_native_rendering() {
+    fn styled_items_keep_strings_and_switches_keep_native_state() {
         unsafe {
             let parent = CreateWindowExW(
                 0,
@@ -773,9 +1237,11 @@ mod tests {
             )
             .unwrap();
             SendMessageW(checkbox, WM_MOUSEMOVE, 0, 1);
-            assert!(GetPropW(checkbox, HOVER.as_ptr()).is_null());
+            assert!(!GetPropW(checkbox, HOVER.as_ptr()).is_null());
             SendMessageW(checkbox, BM_SETCHECK, BST_CHECKED as usize, 0);
             assert!(checked(checkbox));
+            SendMessageW(checkbox, BM_CLICK, 0, 0);
+            assert!(!checked(checkbox));
             let list = child(
                 parent,
                 "LISTBOX",
@@ -797,7 +1263,47 @@ mod tests {
             let style = GetWindowLongPtrW(list, GWL_STYLE) as u32;
             assert_ne!(style & LBS_OWNERDRAWFIXED as u32, 0);
             assert_ne!(style & LBS_HASSTRINGS as u32, 0);
+            let dropdown =
+                combo(parent, &["PDF Reader", "Notepad"], 3, std::ptr::null_mut()).unwrap();
+            select(dropdown, 1);
+            assert_eq!(text(dropdown), "Notepad");
+            let style = GetWindowLongPtrW(dropdown, GWL_STYLE) as u32;
+            assert_ne!(style & CBS_OWNERDRAWFIXED as u32, 0);
+            assert_ne!(style & CBS_HASSTRINGS as u32, 0);
             DestroyWindow(parent);
+        }
+    }
+
+    #[test]
+    fn ambient_backdrop_renders_color_and_high_contrast_stays_solid() {
+        unsafe {
+            let screen = GetDC(std::ptr::null_mut());
+            let dc = CreateCompatibleDC(screen);
+            let bitmap = CreateCompatibleBitmap(screen, 128, 128);
+            assert!(!bitmap.is_null());
+            let old = SelectObject(dc, bitmap);
+            let bounds = RECT {
+                left: 0,
+                top: 0,
+                right: 128,
+                bottom: 128,
+            };
+            for dark in [false, true] {
+                let mut palette = Palette::standard(dark);
+                COLORS.with(|colors| colors.set(palette));
+                backdrop(dc, &bounds);
+                assert_ne!(GetPixel(dc, 10, 10), GetPixel(dc, 110, 110));
+                palette.high_contrast = true;
+                COLORS.with(|colors| colors.set(palette));
+                backdrop(dc, &bounds);
+                assert_eq!(GetPixel(dc, 10, 10), palette.chrome);
+                assert_eq!(GetPixel(dc, 110, 110), palette.chrome);
+            }
+            COLORS.with(|colors| colors.set(Palette::standard(false)));
+            SelectObject(dc, old);
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+            ReleaseDC(std::ptr::null_mut(), screen);
         }
     }
 

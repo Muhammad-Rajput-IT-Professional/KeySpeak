@@ -1468,6 +1468,19 @@ unsafe extern "system" fn window_proc(
         if matches!(message, WM_SIZE | WM_MOUSEWHEEL | WM_VSCROLL | WM_COMMAND) {
             flush_paint(hwnd);
         }
+        if matches!(
+            message,
+            WM_NCPAINT
+                | WM_PAINT
+                | WM_NCMOUSEMOVE
+                | WM_NCLBUTTONUP
+                | WM_MOUSEWHEEL
+                | WM_VSCROLL
+                | WM_SIZE
+                | WM_COMMAND
+        ) {
+            fluent::scrollbars(hwnd);
+        }
         result
     }
 }

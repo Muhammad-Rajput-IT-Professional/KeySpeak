@@ -8,7 +8,7 @@ use windows_sys::Win32::{
         LibraryLoader::GetModuleHandleW,
         Memory::*,
         Ole::CF_UNICODETEXT,
-        SystemServices::{SS_ENDELLIPSIS, SS_LEFT},
+        SystemServices::{SS_ENDELLIPSIS, SS_LEFT, SS_NOPREFIX},
     },
     UI::{
         Controls::Dialogs::*,
@@ -115,6 +115,19 @@ unsafe extern "system" fn scroll_paint_proc(
     ) {
         flush_paint(hwnd);
     }
+    if matches!(
+        message,
+        WM_NCPAINT
+            | WM_PAINT
+            | WM_NCMOUSEMOVE
+            | WM_NCLBUTTONUP
+            | WM_MOUSEWHEEL
+            | WM_MOUSEHWHEEL
+            | WM_VSCROLL
+            | WM_HSCROLL
+    ) {
+        super::fluent::scrollbars(hwnd);
+    }
     result
 }
 
@@ -208,7 +221,11 @@ pub fn child(
             WS_CHILD
                 | WS_VISIBLE
                 | WS_CLIPSIBLINGS
-                | style
+                | if class == "LISTBOX" {
+                    style & !WS_BORDER
+                } else {
+                    style
+                }
                 | if class == "LISTBOX" {
                     LBS_OWNERDRAWFIXED as u32 | LBS_HASSTRINGS as u32
                 } else {
@@ -249,7 +266,14 @@ pub fn button(parent: HWND, title: &str, id: i32, font: HFONT) -> Result<HWND> {
     )
 }
 pub fn label(parent: HWND, title: &str, id: i32, font: HFONT) -> Result<HWND> {
-    child(parent, "STATIC", title, id, SS_LEFT | SS_ENDELLIPSIS, font)
+    child(
+        parent,
+        "STATIC",
+        title,
+        id,
+        SS_LEFT | SS_ENDELLIPSIS | SS_NOPREFIX,
+        font,
+    )
 }
 pub fn edit(parent: HWND, value: &str, id: i32, multiline: bool, font: HFONT) -> Result<HWND> {
     child(
@@ -274,7 +298,11 @@ pub fn combo(parent: HWND, values: &[&str], id: i32, font: HFONT) -> Result<HWND
         "COMBOBOX",
         "",
         id,
-        WS_TABSTOP | CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
+        WS_TABSTOP
+            | CBS_DROPDOWNLIST as u32
+            | CBS_OWNERDRAWFIXED as u32
+            | CBS_HASSTRINGS as u32
+            | WS_VSCROLL,
         font,
     )?;
     for value in values {

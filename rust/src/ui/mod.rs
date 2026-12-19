@@ -98,14 +98,14 @@ thread_local! {
 fn control_color(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> Option<isize> {
     if message == WM_DRAWITEM {
         let item = unsafe { &*(lparam as *const DRAWITEMSTRUCT) };
-        if item.CtlType == ODT_LISTBOX {
+        if item.CtlType == ODT_LISTBOX || item.CtlType == ODT_COMBOBOX {
             fluent::draw_list(item);
             return Some(1);
         }
     }
     if message == WM_MEASUREITEM {
         let item = unsafe { &mut *(lparam as *mut MEASUREITEMSTRUCT) };
-        if item.CtlType == ODT_LISTBOX {
+        if item.CtlType == ODT_LISTBOX || item.CtlType == ODT_COMBOBOX {
             item.itemHeight = 32 * unsafe { GetDpiForWindow(hwnd) }.max(96) / 96;
             return Some(1);
         }
@@ -140,6 +140,12 @@ fn control_color(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> Opti
             } else {
                 colors.text
             };
+            if message == WM_CTLCOLORSTATIC && background == colors.chrome {
+                fluent::child_background(child, wparam as HDC);
+                SetBkMode(wparam as HDC, TRANSPARENT as i32);
+                SetTextColor(wparam as HDC, foreground);
+                return Some(GetStockObject(HOLLOW_BRUSH) as isize);
+            }
             SetTextColor(wparam as HDC, foreground);
             SetBkColor(wparam as HDC, background);
             SetDCBrushColor(wparam as HDC, background);
@@ -173,6 +179,7 @@ struct App {
     controls: BTreeMap<i32, HWND>,
     font: HFONT,
     strong_font: HFONT,
+    fonts: BTreeMap<u32, (HFONT, HFONT)>,
     brush: HBRUSH,
     scale: f64,
     dark: bool,
@@ -257,6 +264,7 @@ impl App {
             controls: BTreeMap::new(),
             font: std::ptr::null_mut(),
             strong_font: std::ptr::null_mut(),
+            fonts: BTreeMap::new(),
             brush: std::ptr::null_mut(),
             scale,
             dark,
@@ -444,16 +452,16 @@ impl App {
         }
     }
     fn create(&mut self, data: *mut std::ffi::c_void) -> Result<()> {
-        self.font = fluent::font(self.scale, false);
-        self.strong_font = fluent::font(self.scale, true);
+        self.scale = unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f64 / 96.0;
+        self.update_fonts();
         for (id, name) in [
             (LIBRARY, "Library"),
-            (OPEN, "Open PDF"),
-            (VOICES, "Voices & Audio"),
-            (RULES, "Speech Rules"),
+            (OPEN, "Open"),
+            (VOICES, "Voices"),
+            (RULES, "Rules"),
             (THEME, "Theme"),
-            (OPTIONS, "Options"),
-            (CLOSE_PDF, "Close PDF"),
+            (OPTIONS, "Settings"),
+            (CLOSE_PDF, "Close"),
             (PREV_PAGE, "Previous"),
             (NEXT_PAGE, "Next"),
             (ZOOM_OUT, "-"),
@@ -640,19 +648,43 @@ impl App {
         Ok(())
     }
 
+    fn update_fonts(&mut self) {
+        let dpi = (self.scale * 96.0).round() as u32;
+        let (font, strong) = *self.fonts.entry(dpi).or_insert_with(|| {
+            (
+                fluent::font(self.scale, false),
+                fluent::font(self.scale, true),
+            )
+        });
+        self.font = font;
+        self.strong_font = strong;
+        unsafe {
+            for (&id, &hwnd) in &self.controls {
+                if id != EDITOR {
+                    let font = if matches!(id, TITLE | CONTENTS_TITLE | PLAY) {
+                        strong
+                    } else {
+                        font
+                    };
+                    SendMessageW(hwnd, WM_SETFONT, font as usize, 1);
+                }
+            }
+        }
+    }
+
     fn layout(&mut self) {
         let r = client(self.hwnd);
         let (w, h) = (r.right, r.bottom);
         let mut x = self.u(8);
         for (id, width) in [
-            (LIBRARY, 64),
-            (MODE, 110),
-            (OPEN, 88),
-            (VOICES, 110),
-            (RULES, 98),
-            (THEME, 90),
-            (OPTIONS, 64),
-            (CLOSE_PDF, 88),
+            (LIBRARY, 92),
+            (MODE, 142),
+            (OPEN, 80),
+            (VOICES, 90),
+            (RULES, 80),
+            (THEME, 116),
+            (OPTIONS, 104),
+            (CLOSE_PDF, 80),
         ] {
             pos_centered(
                 self.h(id),
@@ -902,6 +934,16 @@ impl App {
             self.brush = CreateSolidBrush(fluent::colors().chrome);
             PALETTE.with(|p| p.set((self.dark, self.brush as usize)));
             dark_title(self.hwnd, self.dark);
+            SetWindowTheme(
+                self.canvas,
+                wide(if self.dark {
+                    "DarkMode_Explorer"
+                } else {
+                    "Explorer"
+                })
+                .as_ptr(),
+                std::ptr::null(),
+            );
             for hwnd in self.controls.values() {
                 SetWindowTheme(
                     *hwnd,
@@ -1613,6 +1655,7 @@ unsafe extern "system" fn window_proc(
             }
             WM_DPICHANGED => {
                 app.scale = (wparam & 0xffff) as f64 / 96.0;
+                app.update_fonts();
                 let r = &*(lparam as *const RECT);
                 SetWindowPos(
                     hwnd,
@@ -1794,12 +1837,11 @@ impl Drop for App {
         PALETTE.with(|p| p.set((false, 0)));
         self.cancel.store(true, Ordering::Release);
         unsafe {
-            if !self.font.is_null() {
-                DeleteObject(self.font);
+            for (_, (font, strong)) in std::mem::take(&mut self.fonts) {
+                DeleteObject(font);
+                DeleteObject(strong);
             }
-            if !self.strong_font.is_null() {
-                DeleteObject(self.strong_font);
-            }
+            fluent::cleanup_fonts();
             if !self.brush.is_null() {
                 DeleteObject(self.brush);
             }
