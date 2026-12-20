@@ -912,18 +912,19 @@ impl App {
                 self.u(34),
             );
         }
+        let speed_label_width = (w - player_left - self.u(476)).clamp(self.u(54), self.u(280));
         pos(
             self.h(SPEED),
-            w - self.u(172),
+            w - self.u(118) - speed_label_width,
             y + self.u((footer_height - 30) / 2),
             self.u(100),
             self.u(30),
         );
         pos(
             self.h(SPEED_LABEL),
-            w - self.u(66),
+            w - self.u(12) - speed_label_width,
             y + self.u((footer_height - 30) / 2),
-            self.u(54),
+            speed_label_width,
             self.u(30),
         );
         pos(
@@ -1031,6 +1032,7 @@ impl App {
             let _ = pdf.sender.send(PdfJob::Close);
         }
         self.doc = None;
+        fluent::active_document(self.h(BOOKS), None);
         self.sizes.clear();
         self.contents.clear();
         self.surfaces.clear();
@@ -1165,6 +1167,14 @@ impl App {
                 self.h(BOOKS),
                 &format!("{}  ({:.0}%)", doc.title, doc.progress_percent),
             );
+        }
+        let active = self
+            .doc
+            .as_ref()
+            .and_then(|id| self.library_ids.iter().position(|value| value == id));
+        fluent::active_document(self.h(BOOKS), active);
+        unsafe {
+            SendMessageW(self.h(BOOKS), LB_SETCURSEL, active.unwrap_or(usize::MAX), 0);
         }
     }
     fn refresh_contents(&mut self) {

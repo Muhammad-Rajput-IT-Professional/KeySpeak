@@ -38,7 +38,7 @@ Contents selection follows page navigation and reveals the active section.
 **Fit to Page** (Ctrl+0) fits both dimensions so the entire page is visible.
 The compact playback footer puts
 reading information on the left, previous/play/next buttons in the center, and
-speed adjustment on the right. The sentence counter and sentence seek bar are
+speed adjustment and the active voice on the right. The sentence counter and sentence seek bar are
 removed. Status text wraps only when needed, without reserving a second footer row.
 
 Design references:
@@ -48,7 +48,7 @@ Design references:
 [layout](https://fluent2.microsoft.design/layout) and
 [design tokens](https://fluent2.microsoft.design/design-tokens).
 
-Both architectures pass 64 active Rust tests, formatting, strict Clippy, native
+Both architectures pass 65 active Rust tests, formatting, strict Clippy, native
 layout/scrolling checks and the Kokoro read-along keyboard/focus checks.
 
 Historical FluentDesign2 measurements on an ARM64 PC with the same two-page sample PDF and window size,
@@ -132,7 +132,8 @@ it. Its width is saved; shrinking the window preserves room for the reader.
 The filename sits at the upper right, with a unified page selector and previous/next arrows centered.
 The arrows disable at the first and last pages. Other top actions are grouped in Menu. Fit to Page shows the whole page,
 and the contents panel follows page changes. The playback footer stays compact and expands only when
-status messages need wrapping; playback is centered and speed stays on the right.
+status messages need wrapping; playback is centered and speed plus voice stay on the right.
+The library highlights the active document even while browsing other entries.
 The Dark Mode menu item toggles light/dark mode and shows the current state with a checkmark.
 
 Double-click a word to read from it. KeySpeak prepares all speakable

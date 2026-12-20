@@ -114,7 +114,10 @@ impl App {
                 "Play"
             },
         );
-        set_text(self.h(SPEED_LABEL), &format!("{:.1}x", self.speed));
+        set_text(
+            self.h(SPEED_LABEL),
+            &format!("{:.1}x | {}", self.speed, self.voice.name),
+        );
         self.refresh_footer();
     }
 

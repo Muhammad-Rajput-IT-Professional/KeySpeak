@@ -22,6 +22,7 @@ const HOVER: windows::core::PCWSTR = windows::core::w!("KeySpeak.Fluent.Hover");
 const SHELL: windows::core::PCWSTR = windows::core::w!("KeySpeak.Fluent.Shell");
 const READER: windows::core::PCWSTR = windows::core::w!("KeySpeak.Fluent.Reader");
 const ERROR: windows::core::PCWSTR = windows::core::w!("KeySpeak.Fluent.Error");
+const ACTIVE_DOCUMENT: windows::core::PCWSTR = windows::core::w!("KeySpeak.Fluent.ActiveDocument");
 
 const fn rgb(value: u32) -> COLORREF {
     (value & 0xff) << 16 | value & 0xff00 | value >> 16
@@ -755,25 +756,41 @@ pub(super) fn erase(hwnd: HWND, dc: HDC) {
     }
 }
 
+pub(super) fn active_document(hwnd: HWND, index: Option<usize>) {
+    unsafe {
+        if let Some(index) = index {
+            SetPropW(hwnd, ACTIVE_DOCUMENT.as_ptr(), (index + 1) as *mut c_void);
+        } else {
+            RemovePropW(hwnd, ACTIVE_DOCUMENT.as_ptr());
+        }
+    }
+    invalidate(hwnd);
+}
+
 pub(super) fn draw_list(item: &DRAWITEMSTRUCT) {
     let saved = unsafe { SaveDC(item.hDC) };
     let p = colors();
     let hwnd = item.hwndItem;
     let selected = item.itemState & ODS_SELECTED != 0;
+    let active = item.itemID != u32::MAX
+        && unsafe { GetPropW(hwnd, ACTIVE_DOCUMENT.as_ptr()) } as usize == item.itemID as usize + 1;
+    let highlighted = selected || active;
     fill(item.hDC, &item.rcItem, p.surface);
     let mut row = item.rcItem;
     unsafe {
         InflateRect(&mut row, -unit(hwnd, 4), -unit(hwnd, 2));
     }
-    let (background, foreground) = if selected && p.high_contrast {
+    let (background, foreground) = if highlighted && p.high_contrast {
         (p.accent, p.on_accent)
-    } else if selected {
+    } else if active || selected && unsafe { GetDlgCtrlID(hwnd) } != super::BOOKS {
         (p.info, p.text)
+    } else if selected {
+        (p.hover, p.text)
     } else {
         (p.surface, p.text)
     };
     rounded(item.hDC, &row, background, background, unit(hwnd, 4));
-    if selected {
+    if active || selected && unsafe { GetDlgCtrlID(hwnd) } != super::BOOKS {
         let marker = RECT {
             left: row.left,
             top: row.top + unit(hwnd, 6),
@@ -1347,6 +1364,78 @@ mod tests {
             DeleteObject(bitmap);
             DeleteDC(dc);
             ReleaseDC(std::ptr::null_mut(), screen);
+        }
+    }
+
+    #[test]
+    fn active_library_document_stays_highlighted_when_browsing_another_row() {
+        unsafe {
+            let parent = CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                wide("Library highlight test").as_ptr(),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                400,
+                300,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            let list = child(
+                parent,
+                "LISTBOX",
+                "",
+                super::super::BOOKS,
+                LBS_HASSTRINGS as u32 | LBS_OWNERDRAWFIXED as u32,
+                std::ptr::null_mut(),
+            )
+            .unwrap();
+            list_add(list, "Current document");
+            list_add(list, "Another document");
+            active_document(list, Some(0));
+            SendMessageW(list, LB_SETCURSEL, 1, 0);
+            let screen = GetDC(parent);
+            let dc = CreateCompatibleDC(screen);
+            let bitmap = CreateCompatibleBitmap(screen, unit(list, 220), unit(list, 32));
+            let previous = SelectObject(dc, bitmap);
+            let mut item = DRAWITEMSTRUCT {
+                CtlType: ODT_LISTBOX,
+                hwndItem: list,
+                hDC: dc,
+                rcItem: RECT {
+                    right: unit(list, 220),
+                    bottom: unit(list, 32),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            for dark in [false, true] {
+                COLORS.with(|colors| colors.set(Palette::standard(dark)));
+                item.itemID = 0;
+                item.itemState = 0;
+                draw_list(&item);
+                assert_eq!(GetPixel(dc, unit(list, 5), unit(list, 16)), colors().accent);
+                item.itemID = 1;
+                item.itemState = ODS_SELECTED;
+                draw_list(&item);
+                assert_eq!(GetPixel(dc, unit(list, 5), unit(list, 16)), colors().hover);
+            }
+            active_document(list, None);
+            item.itemID = 0;
+            item.itemState = 0;
+            draw_list(&item);
+            assert_eq!(
+                GetPixel(dc, unit(list, 5), unit(list, 16)),
+                colors().surface
+            );
+            SelectObject(dc, previous);
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+            ReleaseDC(parent, screen);
+            DestroyWindow(parent);
         }
     }
 
