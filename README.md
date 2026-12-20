@@ -5,9 +5,9 @@ frontend and backend are Rust, using native Win32 controls, PDFium, Windows
 audio playback, and sherpa-onnx CPU inference. No Python, .NET, WinUI, browser,
 or WebView is required at runtime.
 
-## FluentDesign2
+## MenuDesign
 
-The approved first Fluent design is merged into `main`. `FluentDesign2` takes
+The approved `FluentDesign2` is merged into `main`. `MenuDesign` keeps its
 visual inspiration from [PowerToys Settings](https://github.com/microsoft/PowerToys):
 an ambient blue/green/plum gradient, colored navigation icons, layered cards,
 rounded dropdown rows, and switch-style settings controls. The empty reader has
@@ -27,10 +27,16 @@ The draggable sidebar, compact responsive PDF toolbar, native keyboard controls,
 dialog scrolling and read-along popup remain in place. Rendering is event-driven,
 not a continuous animation loop; speech, PDF rendering, model storage and user
 profiles are unchanged. The published `v1.0.0` installers predate both Fluent
-designs; build this branch with `KeySpeak.bat` to use `FluentDesign2`.
+designs; build this branch with `KeySpeak.bat` to use `MenuDesign`.
 
-Top-level actions are icon-only, with hover tooltips and native accessible names;
-the reader/notepad dropdown keeps its text. The compact playback footer puts
+Top-level actions live in a named **Menu** at the upper left, with expandable
+File, Workspace, PDF View and Notepad groups, plus Voices & Audio, Speech Rules,
+Dark Mode and Settings. **Alt+M** opens Menu. Only a unified current/total page
+selector remains centered in the header, with the filename on the right.
+Enter a page number and press Enter to jump; Page Up/Down remain available.
+Contents selection follows page navigation and reveals the active section.
+**Fit to Page** (Ctrl+0) fits both dimensions so the entire page is visible.
+The compact playback footer puts
 reading information on the left, previous/play/next buttons in the center, and
 speed adjustment on the right. The sentence counter and sentence seek bar are
 removed. Status text wraps only when needed, without reserving a second footer row.
@@ -42,13 +48,13 @@ Design references:
 [layout](https://fluent2.microsoft.design/layout) and
 [design tokens](https://fluent2.microsoft.design/design-tokens).
 
-Both architectures pass 60 active Rust tests, formatting, strict Clippy, native
+Both architectures pass 64 active Rust tests, formatting, strict Clippy, native
 layout/scrolling checks and the Kokoro read-along keyboard/focus checks.
 
-Measured on an ARM64 PC with the same two-page sample PDF and window size,
+Historical FluentDesign2 measurements on an ARM64 PC with the same two-page sample PDF and window size,
 without a speech model loaded (medians of three interleaved runs per build):
 
-| Metric | Approved main | FluentDesign2 |
+| Metric | First Fluent (`bb0f7bc`) | FluentDesign2 (`4aa5af7`) |
 | --- | --- | --- |
 | Total working set | 37.16 MiB | 37.54 MiB |
 | Private working set | 15.46 MiB | 15.55 MiB |
@@ -57,7 +63,7 @@ without a speech model loaded (medians of three interleaved runs per build):
 | Theme change to presentation | 33.0 ms | 33.3 ms |
 | Executable size | 5.19 MiB | 5.20 MiB |
 
-Compared with approved main (`bb0f7bc`), the redesign adds 19 KiB to the executable.
+Compared with the first Fluent design (`bb0f7bc`), FluentDesign2 adds 19 KiB to the executable.
 Private working set increases by 0.09 MiB, with no measured idle-CPU increase.
 Startup is 39 ms longer in this test; theme presentation remains within the same
 display-frame interval. Larger PDFs and loaded speech models have their own memory
@@ -123,11 +129,11 @@ speakers share one download; Piper models download separately.
 
 Drag the divider to the right of the library/contents sidebar to widen or narrow
 it. Its width is saved; shrinking the window preserves room for the reader.
-The filename sits at the upper right. PDF navigation shares the top toolbar
-on wide windows and wraps on smaller ones. Dropdowns and the page counter are
-vertically aligned. The playback footer stays compact and expands only when
+The filename sits at the upper right, with a unified page selector centered.
+All other top actions are grouped in Menu. Fit to Page shows the whole page,
+and the contents panel follows page changes. The playback footer stays compact and expands only when
 status messages need wrapping; playback is centered and speed stays on the right.
-The theme icon toggles light/dark mode, and tooltips identify the icon-only actions.
+The Dark Mode menu item toggles light/dark mode and shows the current state with a checkmark.
 
 Double-click a word to read from it. KeySpeak prepares all speakable
 sentences on the **current page, previous page, and next two pages** in the

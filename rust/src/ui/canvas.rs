@@ -1,5 +1,11 @@
 use super::*;
 
+fn fit_page_scale(size: PageSize, width: i32, height: i32, margin: i32) -> f64 {
+    let horizontal = (width - margin * 2).max(1) as f64 / size.width.max(1.0) as f64;
+    let vertical = (height - margin * 2).max(1) as f64 / size.height.max(1.0) as f64;
+    horizontal.min(vertical).min(3.0)
+}
+
 impl App {
     pub(super) fn schedule_render(&self) {
         if self.notepad || self.sizes.is_empty() {
@@ -37,7 +43,8 @@ impl App {
         if let Some(pdf) = &self.pdf {
             pdf.revision.store(self.revision, Ordering::Release);
         }
-        let width = client(self.canvas).right;
+        let viewport = client(self.canvas);
+        let width = viewport.right;
         let margin = self.u(12);
         let first = if self.continuous { 0 } else { self.page };
         let last = if self.continuous {
@@ -49,7 +56,7 @@ impl App {
         for index in first..last {
             let size = self.sizes[index];
             let factor = if self.fit {
-                ((width - margin * 2).max(1) as f64 / size.width as f64).clamp(0.2, 3.0)
+                fit_page_scale(size, width, viewport.bottom, margin)
             } else {
                 self.zoom
             };
@@ -153,6 +160,7 @@ impl App {
             self.sentence = 0;
             self.start_word = 0;
             set_text(self.h(PAGE), &(self.page + 1).to_string());
+            self.sync_contents();
             self.use_page();
             if let Err(e) = self.save_progress() {
                 self.error(e);
@@ -224,6 +232,7 @@ impl App {
             self.page = layout.index;
             self.sentences = surface.content.sentences.clone();
             set_text(self.h(PAGE), &(self.page + 1).to_string());
+            self.sync_contents();
             self.play(sentence, word)?;
         }
 
@@ -552,6 +561,41 @@ unsafe fn dispatch_window_message(hwnd: HWND, message: u32, wparam: usize, lpara
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fit_to_page_respects_both_viewport_dimensions() {
+        for size in [
+            super::PageSize {
+                width: 600.0,
+                height: 800.0,
+            },
+            super::PageSize {
+                width: 1200.0,
+                height: 600.0,
+            },
+            super::PageSize {
+                width: 6000.0,
+                height: 8000.0,
+            },
+        ] {
+            let scale = super::fit_page_scale(size, 900, 700, 12);
+            assert!(size.width as f64 * scale <= 876.0);
+            assert!(size.height as f64 * scale <= 676.0);
+        }
+    }
+
+    #[test]
+    fn fit_to_page_adapts_to_small_and_resized_viewports() {
+        let size = super::PageSize {
+            width: 600.0,
+            height: 800.0,
+        };
+        let small = super::fit_page_scale(size, 400, 300, 12);
+        let large = super::fit_page_scale(size, 1200, 1000, 12);
+        assert!(small > 0.0 && small < large);
+        assert!(size.height as f64 * small <= 276.0);
+        assert!(size.height as f64 * large <= 976.0);
+    }
+
     use super::*;
 
     #[test]

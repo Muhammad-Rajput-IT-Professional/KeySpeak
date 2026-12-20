@@ -22,6 +22,40 @@ use windows_sys::Win32::{
 pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
+
+pub struct PopupMenu(pub HMENU);
+
+impl PopupMenu {
+    pub fn new() -> Result<Self> {
+        let menu = unsafe { CreatePopupMenu() };
+        anyhow::ensure!(!menu.is_null(), "Could not create Menu");
+        Ok(Self(menu))
+    }
+    pub fn item(&self, id: i32, title: &str, flags: u32) -> Result<()> {
+        anyhow::ensure!(
+            unsafe { AppendMenuW(self.0, MF_STRING | flags, id as usize, wide(title).as_ptr()) }
+                != 0,
+            "Could not add menu action"
+        );
+        Ok(())
+    }
+    pub fn submenu(&self, title: &str, submenu: Self) -> Result<()> {
+        anyhow::ensure!(
+            unsafe { AppendMenuW(self.0, MF_POPUP, submenu.0 as usize, wide(title).as_ptr()) } != 0,
+            "Could not add submenu"
+        );
+        std::mem::forget(submenu);
+        Ok(())
+    }
+}
+
+impl Drop for PopupMenu {
+    fn drop(&mut self) {
+        unsafe {
+            DestroyMenu(self.0);
+        }
+    }
+}
 pub fn set_text(hwnd: HWND, value: &str) {
     unsafe {
         SetWindowTextW(hwnd, wide(value).as_ptr());
@@ -61,21 +95,6 @@ pub fn pos(hwnd: HWND, x: i32, y: i32, width: i32, height: i32) {
             height.max(1),
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_NOREDRAW,
         );
-    }
-}
-pub fn pos_centered(hwnd: HWND, x: i32, y: i32, width: i32, height: i32, row_height: i32) {
-    pos(hwnd, x, y, width, height);
-    let mut bounds = RECT::default();
-    unsafe {
-        if GetWindowRect(hwnd, &mut bounds) != 0 {
-            pos(
-                hwnd,
-                x,
-                y + (row_height - (bounds.bottom - bounds.top)) / 2,
-                width,
-                height,
-            );
-        }
     }
 }
 pub fn invalidate(hwnd: HWND) {
@@ -272,23 +291,6 @@ pub fn label(parent: HWND, title: &str, id: i32, font: HFONT) -> Result<HWND> {
         title,
         id,
         SS_LEFT | SS_ENDELLIPSIS | SS_NOPREFIX,
-        font,
-    )
-}
-pub fn edit(parent: HWND, value: &str, id: i32, multiline: bool, font: HFONT) -> Result<HWND> {
-    child(
-        parent,
-        "EDIT",
-        value,
-        id,
-        WS_TABSTOP
-            | WS_BORDER
-            | ES_AUTOVSCROLL as u32
-            | if multiline {
-                ES_MULTILINE as u32 | ES_WANTRETURN as u32 | WS_VSCROLL
-            } else {
-                ES_AUTOHSCROLL as u32
-            },
         font,
     )
 }

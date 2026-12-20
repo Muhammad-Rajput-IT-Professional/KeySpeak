@@ -82,6 +82,12 @@ const NOTE_CLEAR: i32 = 161;
 const NOTE_CURSOR: i32 = 162;
 const NOTE_SMALLER: i32 = 163;
 const NOTE_LARGER: i32 = 164;
+const MENU: i32 = 170;
+const PAGE_GROUP: i32 = 171;
+const PDF_MODE: i32 = 172;
+const NOTE_MODE: i32 = 173;
+const SINGLE_PAGE: i32 = 174;
+const CONTINUOUS_PAGES: i32 = 175;
 const TIMER_PLAY: usize = 1;
 const TIMER_DRAFT: usize = 2;
 const TIMER_RENDER: usize = 3;
@@ -239,6 +245,20 @@ struct App {
     stop_at: Option<Instant>,
     draft_dirty: bool,
     closing: bool,
+}
+
+fn active_contents(entries: &[TocEntry], page: usize) -> Option<usize> {
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.bookmark_id.is_none() && entry.page <= page)
+        .max_by_key(|(index, entry)| (entry.page, entry.level, *index))
+        .map(|(index, _)| index)
+        .or_else(|| {
+            entries
+                .iter()
+                .position(|entry| entry.page == page && entry.bookmark_id.is_some())
+        })
 }
 
 impl App {
@@ -449,6 +469,7 @@ impl App {
         self.scale = unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f64 / 96.0;
         self.update_fonts();
         for (id, name) in [
+            (MENU, "Menu"),
             (LIBRARY, "Library"),
             (OPEN, "Open"),
             (VOICES, "Voices"),
@@ -459,7 +480,7 @@ impl App {
             (PREV_PAGE, "Previous"),
             (NEXT_PAGE, "Next"),
             (ZOOM_OUT, "-"),
-            (FIT, "Fit width"),
+            (FIT, "Fit to Page"),
             (ZOOM_IN, "+"),
             (BOOKMARK, "Bookmark position"),
             (CACHE, "Clear audio cache"),
@@ -485,45 +506,17 @@ impl App {
             self.controls
                 .insert(id, button(self.hwnd, name, id, self.font)?);
         }
-        unsafe {
-            let tooltip = CreateWindowExW(
-                WS_EX_TOPMOST,
-                windows::core::w!("tooltips_class32").as_ptr(),
-                std::ptr::null(),
-                WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
+        self.controls.insert(
+            PAGE_GROUP,
+            child(
                 self.hwnd,
-                std::ptr::null_mut(),
-                GetModuleHandleW(std::ptr::null()),
-                std::ptr::null(),
-            );
-            anyhow::ensure!(!tooltip.is_null(), "Could not create toolbar tooltips");
-            for (id, name) in [
-                (LIBRARY, windows::core::w!("Show/hide library")),
-                (OPEN, windows::core::w!("Open PDF")),
-                (VOICES, windows::core::w!("Voices & audio")),
-                (RULES, windows::core::w!("Speech rules")),
-                (THEME, windows::core::w!("Toggle light/dark mode")),
-                (OPTIONS, windows::core::w!("Settings")),
-                (CLOSE_PDF, windows::core::w!("Close PDF")),
-            ] {
-                let info = TTTOOLINFOW {
-                    cbSize: std::mem::size_of::<TTTOOLINFOW>() as u32,
-                    uFlags: TTF_IDISHWND | TTF_SUBCLASS,
-                    hwnd: self.hwnd,
-                    uId: self.h(id) as usize,
-                    lpszText: name.as_ptr() as *mut u16,
-                    ..Default::default()
-                };
-                anyhow::ensure!(
-                    SendMessageW(tooltip, TTM_ADDTOOLW, 0, &info as *const _ as isize) != 0,
-                    "Could not register toolbar tooltip"
-                );
-            }
-        }
+                "STATIC",
+                "",
+                PAGE_GROUP,
+                WS_CLIPSIBLINGS,
+                self.font,
+            )?,
+        );
         for (id, value) in [
             (TITLE, "Open a PDF to begin"),
             (TOTAL, "/ 0"),
@@ -566,8 +559,28 @@ impl App {
             combo(self.hwnd, &["Single page", "Continuous"], VIEW, self.font)?,
         );
         select(self.h(VIEW), self.continuous as usize);
-        self.controls
-            .insert(PAGE, edit(self.hwnd, "1", PAGE, false, self.font)?);
+        self.controls.insert(
+            PAGE,
+            child(
+                self.hwnd,
+                "EDIT",
+                "1",
+                PAGE,
+                WS_TABSTOP | ES_AUTOHSCROLL as u32 | ES_CENTER as u32,
+                self.font,
+            )?,
+        );
+        unsafe {
+            SetWindowPos(
+                self.h(PAGE_GROUP),
+                HWND_BOTTOM,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
         for id in [BOOKS, CONTENTS] {
             self.controls.insert(
                 id,
@@ -705,51 +718,68 @@ impl App {
     fn layout(&mut self) {
         let r = client(self.hwnd);
         let (w, h) = (r.right, r.bottom);
-        let mut x = self.u(8);
-        for (id, width) in [
-            (LIBRARY, 36),
-            (MODE, 142),
-            (OPEN, 36),
-            (VOICES, 36),
-            (RULES, 36),
-            (THEME, 36),
-            (OPTIONS, 36),
-            (CLOSE_PDF, 36),
+        pos(self.h(MENU), self.u(8), self.u(8), self.u(108), self.u(32));
+        for id in [
+            LIBRARY,
+            MODE,
+            OPEN,
+            VOICES,
+            RULES,
+            THEME,
+            OPTIONS,
+            CLOSE_PDF,
+            PREV_PAGE,
+            NEXT_PAGE,
+            ZOOM_OUT,
+            FIT,
+            ZOOM_IN,
+            VIEW,
+            ZOOM_LABEL,
+            BOLD,
+            ITALIC,
+            UNDERLINE,
+            H1,
+            H2,
+            NORMAL,
+            BULLET,
+            NUMBERED,
+            CLEAR_FORMAT,
+            NOTE_IMPORT,
+            NOTE_EXPORT,
+            NOTE_CLEAR,
+            NOTE_CURSOR,
+            NOTE_SMALLER,
+            NOTE_LARGER,
         ] {
-            pos_centered(
-                self.h(id),
-                x,
-                self.u(8),
-                self.u(width),
-                self.u(if id == MODE { 200 } else { 32 }),
-                self.u(32),
-            );
-            x += self.u(width + 6);
+            show(self.h(id), false);
         }
-        let primary_end = x - self.u(6);
-        let pdf_controls = [
-            (PREV_PAGE, 70),
-            (PAGE, 40),
-            (TOTAL, 48),
-            (NEXT_PAGE, 48),
-            (ZOOM_OUT, 28),
-            (FIT, 78),
-            (ZOOM_IN, 28),
-            (VIEW, 114),
-            (ZOOM_LABEL, 45),
-        ];
-        let pdf_width = pdf_controls
-            .iter()
-            .map(|(_, width)| self.u(*width))
-            .sum::<i32>()
-            + self.u(4) * (pdf_controls.len() as i32 - 1);
-        let inline_pdf = !self.notepad && primary_end + self.u(8) + pdf_width + self.u(184) <= w;
-        let title_left = primary_end
-            + if inline_pdf {
-                self.u(20) + pdf_width
-            } else {
-                self.u(12)
-            };
+        let page_left = (w - self.u(132)) / 2;
+        pos(
+            self.h(PAGE_GROUP),
+            page_left,
+            self.u(8),
+            self.u(132),
+            self.u(32),
+        );
+        pos(
+            self.h(PAGE),
+            page_left + self.u(8),
+            self.u(12),
+            self.u(48),
+            self.u(24),
+        );
+        pos(
+            self.h(TOTAL),
+            page_left + self.u(60),
+            self.u(8),
+            self.u(64),
+            self.u(32),
+        );
+        for id in [PAGE_GROUP, PAGE, TOTAL] {
+            show(self.h(id), !self.notepad && !self.sizes.is_empty());
+            enable(self.h(id), !self.sizes.is_empty());
+        }
+        let title_left = page_left + self.u(144);
         pos(
             self.h(TITLE),
             title_left,
@@ -765,14 +795,7 @@ impl App {
         };
         let side_content = (side - self.u(16)).max(1);
         let left = side + self.u(12);
-        let nav_wrap = self.notepad && w - left - self.u(12) < self.u(975);
-        let body_y = self.u(if nav_wrap {
-            124
-        } else if self.notepad || !inline_pdf {
-            86
-        } else {
-            46
-        });
+        let body_y = self.u(46);
         let side_top = body_y + self.u(3);
         self.footer_text_height = self.measure_footer_text();
         let footer_height = self.footer_text_height.max(34);
@@ -824,66 +847,6 @@ impl App {
             self.u(8),
             (bottom - side_top).max(1),
         );
-        let mut x = if inline_pdf {
-            primary_end + self.u(8)
-        } else {
-            self.u(8)
-        };
-        for (id, width) in pdf_controls {
-            pos_centered(
-                self.h(id),
-                x,
-                self.u(if inline_pdf { 8 } else { 48 }),
-                self.u(width),
-                self.u(match id {
-                    VIEW => 200,
-                    PAGE => 24,
-                    _ => 32,
-                }),
-                self.u(32),
-            );
-            x += self.u(width) + self.u(4);
-            show(self.h(id), !self.notepad);
-        }
-        for (id, x, width) in [
-            (BOLD, 0, 32),
-            (ITALIC, 36, 32),
-            (UNDERLINE, 72, 32),
-            (H1, 108, 38),
-            (H2, 150, 38),
-            (NORMAL, 192, 68),
-            (BULLET, 264, 65),
-            (NUMBERED, 333, 65),
-            (CLEAR_FORMAT, 402, 90),
-            (NOTE_IMPORT, 496, 70),
-            (NOTE_EXPORT, 570, 70),
-            (NOTE_CLEAR, 644, 95),
-            (NOTE_CURSOR, 747, 125),
-            (NOTE_SMALLER, 880, 40),
-            (NOTE_LARGER, 928, 40),
-        ] {
-            let (x, y) = if nav_wrap {
-                match id {
-                    NOTE_IMPORT => (0, 86),
-                    NOTE_EXPORT => (80, 86),
-                    NOTE_CLEAR => (160, 86),
-                    NOTE_CURSOR => (265, 86),
-                    NOTE_SMALLER => (398, 86),
-                    NOTE_LARGER => (446, 86),
-                    _ => (x, 48),
-                }
-            } else {
-                (x, 48)
-            };
-            pos(
-                self.h(id),
-                left + self.u(x),
-                self.u(y),
-                self.u(width),
-                self.u(30),
-            );
-            show(self.h(id), self.notepad);
-        }
         show(self.canvas, !self.notepad);
         pos(
             self.canvas,
@@ -1057,6 +1020,7 @@ impl App {
         set_text(self.h(TITLE), "Open a PDF to begin");
         set_text(self.h(TOTAL), "/ 0");
         self.refresh_contents();
+        self.layout();
         self.update_player();
         invalidate(self.canvas);
         Ok(())
@@ -1075,6 +1039,7 @@ impl App {
         self.start_word = 0;
         self.sentences.clear();
         set_text(self.h(PAGE), &(page + 1).to_string());
+        self.sync_contents();
         if !self.continuous {
             self.rebuild_pages();
         } else {
@@ -1116,6 +1081,7 @@ impl App {
             self.save_draft()?;
             self.notepad = false;
             self.sentence = self.saved_pdf_sentence;
+            self.sync_contents();
             self.use_page();
         }
         select(self.h(MODE), note as usize);
@@ -1200,6 +1166,117 @@ impl App {
                 &format!("{}{}", "  ".repeat(t.level.min(20)), t.title),
             );
         }
+        self.sync_contents();
+    }
+
+    fn sync_contents(&self) {
+        let selected = active_contents(&self.toc_entries, self.page);
+        let list = self.h(CONTENTS);
+        if selected != list_selected(list) {
+            unsafe {
+                SendMessageW(list, LB_SETCURSEL, selected.unwrap_or(usize::MAX), 0);
+            }
+        }
+        if let Some(index) = selected {
+            unsafe {
+                let row = SendMessageW(list, LB_GETITEMHEIGHT, 0, 0).max(1) as i32;
+                let visible = (client(list).bottom / row).max(1) as usize;
+                let top = SendMessageW(list, LB_GETTOPINDEX, 0, 0).max(0) as usize;
+                if index < top || index >= top + visible {
+                    SendMessageW(list, LB_SETTOPINDEX, index.saturating_sub(visible / 2), 0);
+                }
+            }
+        }
+    }
+
+    fn menu(&self) -> Result<PopupMenu> {
+        let root = PopupMenu::new()?;
+        let file = PopupMenu::new()?;
+        let check = |value| if value { MF_CHECKED } else { MF_UNCHECKED };
+        let pdf_enabled = if !self.notepad && !self.sizes.is_empty() {
+            MF_ENABLED
+        } else {
+            MF_GRAYED
+        };
+        file.item(OPEN, "Open PDF...\tCtrl+O", MF_ENABLED)?;
+        file.item(
+            CLOSE_PDF,
+            "Close PDF",
+            if self.doc.is_some() {
+                MF_ENABLED
+            } else {
+                MF_GRAYED
+            },
+        )?;
+        root.submenu("File", file)?;
+        let workspace = PopupMenu::new()?;
+        workspace.item(PDF_MODE, "PDF Reader", check(!self.notepad))?;
+        workspace.item(NOTE_MODE, "Notepad", check(self.notepad))?;
+        workspace.item(LIBRARY, "Library && Contents", check(self.sidebar))?;
+        root.submenu("Workspace", workspace)?;
+        let view = PopupMenu::new()?;
+        view.item(
+            PREV_PAGE,
+            "Previous Page\tPgUp",
+            if self.page > 0 {
+                pdf_enabled
+            } else {
+                MF_GRAYED
+            },
+        )?;
+        view.item(
+            NEXT_PAGE,
+            "Next Page\tPgDn",
+            if self.page + 1 < self.sizes.len() {
+                pdf_enabled
+            } else {
+                MF_GRAYED
+            },
+        )?;
+        view.item(FIT, "Fit to Page\tCtrl+0", pdf_enabled | check(self.fit))?;
+        view.item(
+            ZOOM_IN,
+            &format!("Zoom In ({:.0}%)\t+", self.zoom * 100.0),
+            pdf_enabled,
+        )?;
+        view.item(ZOOM_OUT, "Zoom Out\t-", pdf_enabled)?;
+        view.item(
+            SINGLE_PAGE,
+            "Single Page",
+            pdf_enabled | check(!self.continuous),
+        )?;
+        view.item(
+            CONTINUOUS_PAGES,
+            "Continuous",
+            pdf_enabled | check(self.continuous),
+        )?;
+        root.submenu("PDF View", view)?;
+        let note = PopupMenu::new()?;
+        for (id, title) in [
+            (BOLD, "Bold\tCtrl+B"),
+            (ITALIC, "Italic\tCtrl+I"),
+            (UNDERLINE, "Underline\tCtrl+U"),
+            (H1, "Heading 1"),
+            (H2, "Heading 2"),
+            (NORMAL, "Normal"),
+            (BULLET, "Bullets"),
+            (NUMBERED, "Numbered List"),
+            (CLEAR_FORMAT, "Clear Style"),
+            (NOTE_IMPORT, "Import..."),
+            (NOTE_EXPORT, "Export..."),
+            (NOTE_CLEAR, "Clear Draft"),
+            (NOTE_CURSOR, "Read from Cursor"),
+            (NOTE_SMALLER, "Smaller Text"),
+            (NOTE_LARGER, "Larger Text"),
+        ] {
+            note.item(id, title, if self.notepad { MF_ENABLED } else { MF_GRAYED })?;
+        }
+        root.submenu("Notepad", note)?;
+        root.item(VOICES, "Voices && Audio...", MF_ENABLED)?;
+        root.item(RULES, "Speech Rules...", MF_ENABLED)?;
+        root.item(THEME, "Dark Mode", check(self.dark))?;
+        root.item(OPTIONS, "Settings...", MF_ENABLED)?;
+        Ok(root)
     }
     fn bookmark(&mut self) -> Result<()> {
         if let Some(doc) = self
@@ -1223,6 +1300,21 @@ impl App {
 
     fn command(&mut self, id: i32, notification: u32) -> Result<()> {
         match id {
+            PDF_MODE => self.set_mode(false)?,
+            NOTE_MODE => self.set_mode(true)?,
+            SINGLE_PAGE | CONTINUOUS_PAGES => {
+                self.continuous = id == CONTINUOUS_PAGES;
+                select(self.h(VIEW), self.continuous as usize);
+                self.state.set(
+                    "view_mode",
+                    if self.continuous {
+                        "continuous"
+                    } else {
+                        "single"
+                    },
+                )?;
+                self.rebuild_pages();
+            }
             LIBRARY => {
                 self.sidebar = !self.sidebar;
                 self.layout();
@@ -1278,11 +1370,13 @@ impl App {
                 }
             }
             CONTENTS if notification == LBN_DBLCLK => {
-                if let Some(toc) = list_selected(self.h(CONTENTS))
-                    .and_then(|i| self.toc_entries.get(i))
-                    .cloned()
+                if let Some((index, toc)) = list_selected(self.h(CONTENTS))
+                    .and_then(|i| self.toc_entries.get(i).cloned().map(|toc| (i, toc)))
                 {
                     self.go_page(toc.page)?;
+                    if toc.bookmark_id.is_some() {
+                        list_select(self.h(CONTENTS), index);
+                    }
                     self.sentence = toc.sentence_index;
                     self.use_page();
                     self.highlight(0);
@@ -1434,6 +1528,7 @@ impl App {
                     self.contents = contents;
                     self.refresh_library();
                     self.refresh_contents();
+                    self.layout();
                     self.rebuild_pages();
                     self.status("Click any PDF word to read from it.");
                 }
@@ -1670,6 +1765,36 @@ unsafe extern "system" fn window_proc(
         let Some(cell) = app_cell(hwnd) else {
             return DefWindowProcW(hwnd, message, wparam, lparam);
         };
+        if message == WM_COMMAND && (wparam & 0xffff) as i32 == MENU {
+            let menu = match cell.try_borrow() {
+                Ok(app) => app.menu(),
+                Err(_) => return 0,
+            };
+            match menu {
+                Ok(menu) => {
+                    let mut anchor = RECT::default();
+                    GetWindowRect(GetDlgItem(hwnd, MENU), &mut anchor);
+                    SetForegroundWindow(hwnd);
+                    let command = TrackPopupMenuEx(
+                        menu.0,
+                        TPM_RETURNCMD | TPM_NONOTIFY,
+                        anchor.left,
+                        anchor.bottom,
+                        hwnd,
+                        std::ptr::null(),
+                    );
+                    if command != 0 {
+                        PostMessageW(hwnd, WM_COMMAND, command as usize, 0);
+                    }
+                }
+                Err(error) => {
+                    if let Ok(app) = cell.try_borrow() {
+                        app.error(error);
+                    }
+                }
+            }
+            return 0;
+        }
         let Ok(mut app) = cell.try_borrow_mut() else {
             return DefWindowProcW(hwnd, message, wparam, lparam);
         };
@@ -1985,6 +2110,14 @@ fn pre_translate(hwnd: HWND, msg: &MSG) -> bool {
         if !app.dialog.is_null() {
             return false;
         }
+        if (msg.message == WM_SYSKEYDOWN && msg.wParam == b'M' as usize)
+            || (msg.message == WM_KEYDOWN
+                && msg.hwnd == app.h(MENU)
+                && matches!(msg.wParam as u16, VK_SPACE | VK_RETURN))
+        {
+            PostMessageW(hwnd, WM_COMMAND, MENU as usize, 0);
+            return true;
+        }
         let editor_hwnd = app.editor.as_ref().map(|e| e.hwnd);
         if editor_hwnd == Some(msg.hwnd)
             && matches!(
@@ -2106,5 +2239,60 @@ fn pre_translate(hwnd: HWND, msg: &MSG) -> bool {
             return true;
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use super::*;
+
+    #[test]
+    fn contents_follow_page_jumps_and_choose_nested_sections() {
+        let entries = [
+            TocEntry {
+                page: 0,
+                ..Default::default()
+            },
+            TocEntry {
+                page: 450,
+                ..Default::default()
+            },
+            TocEntry {
+                page: 450,
+                level: 1,
+                ..Default::default()
+            },
+            TocEntry {
+                page: 510,
+                ..Default::default()
+            },
+        ];
+        assert_eq!(active_contents(&entries, 499), Some(2));
+        assert_eq!(active_contents(&entries, 520), Some(3));
+        assert_eq!(active_contents(&entries, 4), Some(0));
+    }
+
+    #[test]
+    fn bookmarks_do_not_steal_outline_selection_or_select_future_sections() {
+        let entries = [
+            TocEntry {
+                page: 10,
+                ..Default::default()
+            },
+            TocEntry {
+                page: 100,
+                ..Default::default()
+            },
+            TocEntry {
+                page: 80,
+                bookmark_id: Some("bookmark".into()),
+                ..Default::default()
+            },
+        ];
+        assert_eq!(active_contents(&entries, 90), Some(0));
+        assert_eq!(active_contents(&entries, 0), None);
+        assert_eq!(active_contents(&entries[2..], 80), Some(0));
+        assert_eq!(active_contents(&entries[2..], 90), None);
+        assert_eq!(active_contents(&[], 90), None);
     }
 }

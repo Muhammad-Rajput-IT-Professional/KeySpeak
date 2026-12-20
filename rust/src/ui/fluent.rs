@@ -450,6 +450,7 @@ fn control_icon(hwnd: HWND) -> Option<(u16, COLORREF, bool)> {
     let id = unsafe { GetDlgCtrlID(hwnd) };
     let value = text(hwnd);
     let (code, color, tile) = match id {
+        super::MENU => (0xe700, 0, false),
         super::LIBRARY => (0xe7bc, 0x168ac5, true),
         super::MODE => (
             if value.contains("Notepad") {
@@ -647,6 +648,12 @@ pub(super) fn background(hwnd: HWND) -> COLORREF {
     let p = colors();
     unsafe {
         let parent = GetParent(hwnd);
+        if matches!(
+            GetDlgCtrlID(hwnd),
+            super::PAGE | super::TOTAL | super::PAGE_GROUP
+        ) {
+            return p.surface;
+        }
         if !GetPropW(parent, SHELL.as_ptr()).is_null() {
             match GetDlgCtrlID(hwnd) {
                 super::BOOKMARK | super::CACHE | super::CONTENTS_TITLE => return p.panel,
@@ -828,6 +835,7 @@ pub(super) fn draw_list(item: &DRAWITEMSTRUCT) {
 
 pub(super) fn install(hwnd: HWND, class: &str) {
     let kind = match class {
+        "STATIC" if unsafe { GetDlgCtrlID(hwnd) } == super::PAGE_GROUP => 5,
         "BUTTON" => {
             let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32 & BS_TYPEMASK as u32;
             match style {
@@ -893,6 +901,10 @@ fn paint_control(hwnd: HWND, dc: HDC, kind: usize) {
     let bounds = client(hwnd);
     child_background(hwnd, dc);
     unsafe {
+        if kind == 5 {
+            rounded(dc, &bounds, p.surface, p.stroke, unit(hwnd, 4));
+            return;
+        }
         if kind == 4 {
             let enabled = IsWindowEnabled(hwnd) != 0;
             let on = SendMessageW(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED as isize;
@@ -1039,7 +1051,14 @@ fn paint_control(hwnd: HWND, dc: HDC, kind: usize) {
         );
         let mut text_bounds = bounds;
         text_bounds.left += unit(hwnd, 6);
-        text_bounds.right -= unit(hwnd, if kind == 2 { 28 } else { 6 });
+        text_bounds.right -= unit(
+            hwnd,
+            if kind == 2 || GetDlgCtrlID(hwnd) == super::MENU {
+                28
+            } else {
+                6
+            },
+        );
         if let Some((code, color, tile)) = control_icon(hwnd) {
             let icon_only = kind == 1
                 && matches!(
@@ -1097,7 +1116,7 @@ fn paint_control(hwnd: HWND, dc: HDC, kind: usize) {
                 DT_CENTER
             },
         );
-        if kind == 2 {
+        if kind == 2 || GetDlgCtrlID(hwnd) == super::MENU {
             let x = bounds.right - unit(hwnd, 15);
             let y = bounds.bottom / 2;
             let pen = CreatePen(PS_SOLID, unit(hwnd, 1), foreground);
