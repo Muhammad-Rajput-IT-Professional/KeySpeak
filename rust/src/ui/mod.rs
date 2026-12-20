@@ -771,9 +771,9 @@ impl App {
         pos(
             self.h(TOTAL),
             page_left + self.u(60),
-            self.u(8),
+            self.u(12),
             self.u(64),
-            self.u(32),
+            self.u(24),
         );
         for id in [PAGE_GROUP, PAGE, TOTAL] {
             show(self.h(id), !self.notepad && !self.sizes.is_empty());
