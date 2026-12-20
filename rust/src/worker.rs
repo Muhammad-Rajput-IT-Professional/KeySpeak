@@ -45,7 +45,7 @@ pub enum Event {
     },
     Selection {
         sequence: u64,
-        result: std::result::Result<String, String>,
+        result: std::result::Result<crate::selection::SelectedText, String>,
     },
     Voices(Vec<Voice>),
     Models(std::collections::HashSet<String>),

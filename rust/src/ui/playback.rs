@@ -103,6 +103,7 @@ impl App {
     pub(super) fn update_player(&self) {
         if let Some(window) = &self.read_along {
             window.set_state(self.synthesizing, self.paused);
+            window.set_speed(self.speed);
         }
         set_text(
             self.h(PLAY),
@@ -114,11 +115,33 @@ impl App {
                 "Play"
             },
         );
-        set_text(
-            self.h(SPEED_LABEL),
-            &format!("{:.1}x | {}", self.speed, self.voice.name),
-        );
+        set_text(self.h(SPEED_LABEL), &format!("{:.1}x", self.speed));
+        set_text(self.h(VOICE_LABEL), &self.voice.name);
         self.refresh_footer();
+    }
+
+    pub(super) fn change_speed(&mut self, speed: f64) -> Result<()> {
+        self.speed = speed.clamp(0.5, 3.0);
+        self.state.set("native_speed", self.speed)?;
+        unsafe {
+            SendMessageW(
+                self.h(SPEED),
+                TBM_SETPOS,
+                1,
+                (self.speed * 10.0).round() as isize,
+            );
+        }
+        self.update_player();
+        if self.external_reading {
+            if let (Some(player), Some(clip)) = (&self.player, &self.clip) {
+                player.set_rate(clip.playback_rate * self.speed / self.preview_speed)?;
+            }
+        } else if self.playing {
+            unsafe {
+                SetTimer(self.hwnd, TIMER_SPEED, 350, None);
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn stop(&mut self) {
@@ -316,7 +339,11 @@ impl App {
         }
     }
 
-    pub(super) fn read_external(&mut self, text: &str) -> Result<()> {
+    pub(super) fn read_external(
+        &mut self,
+        selection: &crate::selection::SelectedText,
+    ) -> Result<()> {
+        let text = selection.text.as_str();
         let rules = crate::rules::Rules::load(&self.state.root)?;
         let queue = external_speech_queue(text, &self.voice, &rules);
         let display = queue.front().cloned();
@@ -326,7 +353,14 @@ impl App {
         if self.external_reading
             && let Some(display) = display
         {
-            match read_along::ReadAlong::new(self.hwnd, self.font, self.dark, &display) {
+            match read_along::ReadAlong::new(
+                self.hwnd,
+                self.font,
+                self.dark,
+                &display,
+                selection.rtf.as_deref(),
+                self.speed,
+            ) {
                 Ok(window) => {
                     self.spoken_words = window.words();
                     self.read_along = Some(window);
@@ -355,6 +389,7 @@ impl App {
     }
 
     pub(super) fn preview(&mut self, text: String, voice: Voice) -> Result<()> {
+        self.preview_speed = self.speed.min(2.0);
         self.stop();
         unsafe {
             KillTimer(self.hwnd, TIMER_IDLE);
@@ -410,7 +445,9 @@ impl App {
         self.player.as_ref().unwrap().play_file_at(
             std::path::Path::new(&clip.path),
             clip.playback_rate
-                * if self.speed > 2.0 {
+                * if self.external_reading {
+                    self.speed / self.preview_speed
+                } else if self.speed > 2.0 {
                     self.speed / 2.0
                 } else {
                     1.0

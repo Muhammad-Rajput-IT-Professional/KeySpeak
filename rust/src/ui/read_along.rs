@@ -7,8 +7,11 @@ const HELP: i32 = 2;
 const PREVIOUS: i32 = 3;
 const PAUSE: i32 = 4;
 const NEXT: i32 = 5;
+const SPEED: i32 = 6;
+const SPEED_LABEL: i32 = 7;
 pub(super) const STOP: u32 = WM_APP + 41;
 pub(super) const CONTROL: u32 = WM_APP + 42;
+pub(super) const RATE: u32 = WM_APP + 43;
 
 fn sentence_target(locations: &[(usize, usize)], word: usize, delta: i32) -> Option<usize> {
     let sentence = locations.get(word)?.0 as i64;
@@ -27,7 +30,14 @@ pub(super) struct ReadAlong {
 }
 
 impl ReadAlong {
-    pub fn new(owner: HWND, font: HFONT, dark: bool, value: &str) -> Result<Self> {
+    pub fn new(
+        owner: HWND,
+        font: HFONT,
+        dark: bool,
+        value: &str,
+        rtf: Option<&[u8]>,
+        speed: f64,
+    ) -> Result<Self> {
         static CLASS: OnceLock<u16> = OnceLock::new();
         let name = wide("SpeakaloudRustReadAlong");
         let atom = *CLASS.get_or_init(|| unsafe {
@@ -53,12 +63,12 @@ impl ReadAlong {
             let work = info.rcWork;
             let scale = GetDpiForSystem().max(96) as f64 / 96.0;
             let width = ((780.0 * scale) as i32).min(work.right - work.left);
-            let height = ((360.0 * scale) as i32).min(work.bottom - work.top);
+            let height = ((420.0 * scale) as i32).min(work.bottom - work.top);
             CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                WS_EX_TOPMOST,
                 name.as_ptr(),
                 wide("KeySpeak - Preparing selected text").as_ptr(),
-                WS_OVERLAPPEDWINDOW & !(WS_MINIMIZEBOX | WS_MAXIMIZEBOX) | WS_CLIPCHILDREN,
+                WS_OVERLAPPEDWINDOW & !WS_MINIMIZEBOX | WS_CLIPCHILDREN,
                 work.left + (work.right - work.left - width) / 2,
                 work.top + (work.bottom - work.top - height) / 2,
                 width,
@@ -72,10 +82,13 @@ impl ReadAlong {
         ensure!(!hwnd.is_null(), "Cannot create the read-along window");
         let result = (|| -> Result<Self> {
             let mut editor = Editor::new(hwnd, TEXT)?;
-            editor.load(&Draft {
-                text: value.into(),
-                ..Default::default()
-            })?;
+            if rtf.is_none_or(|rtf| editor.import_rtf(rtf).is_err()) {
+                editor.load(&Draft {
+                    text: value.into(),
+                    ..Default::default()
+                })?;
+            }
+            let value = editor.text();
             editor.set_scale(1.3);
             editor.set_theme(dark);
             unsafe {
@@ -111,7 +124,20 @@ impl ReadAlong {
             }
             enable(unsafe { GetDlgItem(hwnd, PAUSE) }, false);
             fluent::primary(unsafe { GetDlgItem(hwnd, PAUSE) });
-            let sentences = text::parse_draft(value);
+            let slider = child(
+                hwnd,
+                "msctls_trackbar32",
+                "",
+                SPEED,
+                WS_TABSTOP | TBS_NOTICKS,
+                font,
+            )?;
+            unsafe {
+                SendMessageW(slider, TBM_SETRANGEMIN, 0, 5);
+                SendMessageW(slider, TBM_SETRANGEMAX, 0, 30);
+            }
+            label(hwnd, &format!("{speed:.1}x"), SPEED_LABEL, font)?;
+            let sentences = text::parse_draft(&value);
             let locations = sentences
                 .iter()
                 .enumerate()
@@ -136,6 +162,7 @@ impl ReadAlong {
         };
         dark_title(hwnd, dark);
         layout(hwnd);
+        window.set_speed(speed);
         window.highlight(0);
         unsafe {
             ShowWindow(hwnd, SW_SHOW);
@@ -154,6 +181,21 @@ impl ReadAlong {
 
     pub fn ready(&self) {
         set_text(self.hwnd, "KeySpeak - Reading selected text");
+    }
+
+    pub fn set_speed(&self, speed: f64) {
+        unsafe {
+            SendMessageW(
+                GetDlgItem(self.hwnd, SPEED),
+                TBM_SETPOS,
+                1,
+                (speed * 10.0).round() as isize,
+            );
+            set_text(
+                GetDlgItem(self.hwnd, SPEED_LABEL),
+                &format!("Speed: {speed:.1}x"),
+            );
+        }
     }
 
     pub fn set_theme(&mut self, dark: bool) {
@@ -213,6 +255,7 @@ impl ReadAlong {
             }
             let id = match msg.wParam as u16 {
                 VK_SPACE => PAUSE,
+                VK_LEFT | VK_RIGHT if msg.hwnd == GetDlgItem(self.hwnd, SPEED) => return false,
                 VK_LEFT => PREVIOUS,
                 VK_RIGHT => NEXT,
                 _ => return false,
@@ -255,7 +298,7 @@ fn layout(hwnd: HWND) {
             padding,
             padding,
             bounds.right - 2 * padding,
-            bounds.bottom - 9 * padding,
+            (bounds.bottom - 13 * padding).max(1),
         );
         pos(
             GetDlgItem(hwnd, HELP),
@@ -269,11 +312,25 @@ fn layout(hwnd: HWND) {
             pos(
                 GetDlgItem(hwnd, id),
                 padding + index as i32 * (width + padding),
-                bounds.bottom - 7 * padding,
+                bounds.bottom - 11 * padding,
                 width,
                 3 * padding,
             );
         }
+        pos(
+            GetDlgItem(hwnd, SPEED),
+            padding,
+            bounds.bottom - 7 * padding,
+            (bounds.right - 11 * padding).max(1),
+            3 * padding,
+        );
+        pos(
+            GetDlgItem(hwnd, SPEED_LABEL),
+            bounds.right - 9 * padding,
+            bounds.bottom - 7 * padding,
+            8 * padding,
+            3 * padding,
+        );
         RedrawWindow(
             hwnd,
             std::ptr::null(),
@@ -320,7 +377,7 @@ unsafe extern "system" fn window_proc(
                 let dpi = GetDpiForWindow(hwnd).max(96) as i32;
                 info.ptMinTrackSize = POINT {
                     x: 400 * dpi / 96,
-                    y: 230 * dpi / 96,
+                    y: 300 * dpi / 96,
                 };
                 return 0;
             }
@@ -344,6 +401,15 @@ unsafe extern "system" fn window_proc(
                     GetWindowLongPtrW(hwnd, GWLP_USERDATA) as HWND,
                     CONTROL,
                     action as usize,
+                    hwnd as isize,
+                );
+                return 0;
+            }
+            WM_HSCROLL if lparam as HWND == GetDlgItem(hwnd, SPEED) => {
+                PostMessageW(
+                    GetWindowLongPtrW(hwnd, GWLP_USERDATA) as HWND,
+                    RATE,
+                    track_position(GetDlgItem(hwnd, SPEED)) as usize,
                     hwnd as isize,
                 );
                 return 0;

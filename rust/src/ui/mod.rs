@@ -64,6 +64,7 @@ const PLAY: i32 = 131;
 const NEXT_SENTENCE: i32 = 132;
 const SPEED: i32 = 134;
 const SPEED_LABEL: i32 = 136;
+const VOICE_LABEL: i32 = 176;
 const STATUS: i32 = 137;
 const EDITOR: i32 = 140;
 const NOTE_STATUS: i32 = 141;
@@ -139,7 +140,7 @@ fn control_color(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> Opti
             };
             let foreground = if IsWindowEnabled(child) == 0 {
                 colors.disabled
-            } else if GetDlgCtrlID(child) == SPEED_LABEL {
+            } else if matches!(GetDlgCtrlID(child), SPEED_LABEL | VOICE_LABEL) {
                 colors.muted
             } else {
                 colors.text
@@ -242,6 +243,7 @@ struct App {
     installed: HashSet<String>,
     voice: Voice,
     speed: f64,
+    preview_speed: f64,
     stop_at: Option<Instant>,
     draft_dirty: bool,
     closing: bool,
@@ -344,6 +346,7 @@ impl App {
             installed: HashSet::new(),
             voice,
             speed,
+            preview_speed: speed.min(2.0),
             stop_at: (minutes > 0)
                 .then(|| Instant::now() + std::time::Duration::from_secs(minutes * 60)),
             draft_dirty: false,
@@ -522,6 +525,7 @@ impl App {
             (ZOOM_LABEL, ""),
             (CONTENTS_TITLE, "Contents & bookmarks"),
             (SPEED_LABEL, ""),
+            (VOICE_LABEL, ""),
             (STATUS, "Ready"),
             (NOTE_STATUS, "Draft saved"),
         ] {
@@ -540,7 +544,7 @@ impl App {
                         | windows_sys::Win32::System::SystemServices::SS_CENTERIMAGE)
                         as isize,
             );
-            for id in [ZOOM_LABEL, SPEED_LABEL] {
+            for id in [ZOOM_LABEL, SPEED_LABEL, VOICE_LABEL] {
                 SetWindowLongPtrW(
                     self.h(id),
                     GWL_STYLE,
@@ -548,6 +552,12 @@ impl App {
                         | windows_sys::Win32::System::SystemServices::SS_CENTERIMAGE as isize,
                 );
             }
+            SetWindowLongPtrW(
+                self.h(VOICE_LABEL),
+                GWL_STYLE,
+                GetWindowLongPtrW(self.h(VOICE_LABEL), GWL_STYLE)
+                    | windows_sys::Win32::System::SystemServices::SS_RIGHT as isize,
+            );
         }
         self.controls.insert(
             MODE,
@@ -912,19 +922,26 @@ impl App {
                 self.u(34),
             );
         }
-        let speed_label_width = (w - player_left - self.u(476)).clamp(self.u(54), self.u(280));
+        let voice_width = (w - player_left - self.u(542)).clamp(self.u(1), self.u(280));
+        pos(
+            self.h(VOICE_LABEL),
+            w - self.u(184) - voice_width,
+            y + self.u((footer_height - 30) / 2),
+            voice_width,
+            self.u(30),
+        );
         pos(
             self.h(SPEED),
-            w - self.u(118) - speed_label_width,
+            w - self.u(172),
             y + self.u((footer_height - 30) / 2),
             self.u(100),
             self.u(30),
         );
         pos(
             self.h(SPEED_LABEL),
-            w - self.u(12) - speed_label_width,
+            w - self.u(66),
             y + self.u((footer_height - 30) / 2),
-            speed_label_width,
+            self.u(54),
             self.u(30),
         );
         pos(
@@ -1922,14 +1939,19 @@ unsafe extern "system" fn window_proc(
             }
             WM_HSCROLL => {
                 if lparam as HWND == app.h(SPEED) {
-                    app.speed = (track_position(app.h(SPEED)) as f64 / 10.0).clamp(0.5, 3.0);
-                    let speed = app.speed;
-                    let r = app.state.set("native_speed", speed);
-                    app.update_player();
-                    if app.playing {
-                        SetTimer(hwnd, TIMER_SPEED, 350, None);
-                    }
-                    r
+                    let speed = track_position(app.h(SPEED)) as f64 / 10.0;
+                    app.change_speed(speed)
+                } else {
+                    Ok(())
+                }
+            }
+            read_along::RATE => {
+                if app
+                    .read_along
+                    .as_ref()
+                    .is_some_and(|window| window.hwnd == lparam as HWND)
+                {
+                    app.change_speed(wparam as f64 / 10.0)
                 } else {
                     Ok(())
                 }
@@ -2136,12 +2158,10 @@ fn pre_translate(hwnd: HWND, msg: &MSG) -> bool {
         let Ok(mut app) = cell.try_borrow_mut() else {
             return false;
         };
-        if app
-            .read_along
-            .as_ref()
-            .is_some_and(|window| window.pre_translate(msg))
+        if let Some(window) = &app.read_along
+            && (msg.hwnd == window.hwnd || IsChild(window.hwnd, msg.hwnd) != 0)
         {
-            return true;
+            return window.pre_translate(msg);
         }
         if !app.dialog.is_null() {
             return false;

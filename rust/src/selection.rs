@@ -21,6 +21,12 @@ pub struct Shortcut {
     pub key: u32,
 }
 
+#[derive(Debug)]
+pub struct SelectedText {
+    pub text: String,
+    pub rtf: Option<Vec<u8>>,
+}
+
 impl Shortcut {
     pub fn parse(value: &str) -> Result<Self> {
         let mut modifiers = 0;
@@ -78,7 +84,7 @@ pub fn capture(foreground: HWND, shortcut: Shortcut, sequence: u64, events: Even
     });
 }
 
-fn read_selection(target: HWND, shortcut: Shortcut) -> Result<String> {
+fn read_selection(target: HWND, shortcut: Shortcut) -> Result<SelectedText> {
     unsafe {
         let mut cursor = POINT::default();
         let cursor = (GetCursorPos(&mut cursor) != 0).then_some(cursor);
@@ -125,21 +131,27 @@ fn read_selection(target: HWND, shortcut: Shortcut) -> Result<String> {
                 }
             }
             let _com = Com;
-            if let Ok(value) = automation_selection(point)
+            if let Ok((value, selected)) = automation_selection(point)
                 && !value.trim().is_empty()
             {
                 ensure!(
                     GetForegroundWindow() == target,
                     "The foreground application changed"
                 );
-                return Ok(value);
+                if selected && let Ok(copied) = clipboard_selection(target) {
+                    return Ok(copied);
+                }
+                return Ok(SelectedText {
+                    text: value,
+                    rtf: None,
+                });
             }
         }
         clipboard_selection(target)
     }
 }
 
-unsafe fn automation_selection(point: Option<POINT>) -> Result<String> {
+unsafe fn automation_selection(point: Option<POINT>) -> Result<(String, bool)> {
     unsafe {
         let automation: IUIAutomation =
             CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
@@ -172,6 +184,7 @@ unsafe fn automation_selection(point: Option<POINT>) -> Result<String> {
                 text.push(value);
             }
         }
+        let selected = !text.is_empty();
         if text.is_empty()
             && let Some(point) = point
         {
@@ -189,7 +202,7 @@ unsafe fn automation_selection(point: Option<POINT>) -> Result<String> {
             }
         }
         ensure!(!text.is_empty(), "No accessible text selection");
-        Ok(text.join("\n"))
+        Ok((text.join("\n"), selected))
     }
 }
 
@@ -239,7 +252,7 @@ unsafe fn keys(values: &[(u16, bool)]) -> Result<()> {
     Ok(())
 }
 
-unsafe fn clipboard_selection(target: HWND) -> Result<String> {
+unsafe fn clipboard_selection(target: HWND) -> Result<SelectedText> {
     unsafe {
         let mut original = ClipboardSnapshot::take()?;
         ensure!(
@@ -266,16 +279,169 @@ unsafe fn clipboard_selection(target: HWND) -> Result<String> {
             thread::sleep(Duration::from_millis(20));
         }
         open_clipboard(original.owner)?;
-        let result = clipboard_text_while_open();
+        let result = clipboard_text_while_open().map(|text| {
+            let format = RegisterClipboardFormatW(windows::core::w!("Rich Text Format").as_ptr());
+            let rtf = clipboard_bytes_while_open(format).or_else(|| {
+                let html = RegisterClipboardFormatW(windows::core::w!("HTML Format").as_ptr());
+                clipboard_bytes_while_open(html).and_then(|bytes| html_rtf(&bytes))
+            });
+            SelectedText { text, rtf }
+        });
         let copied_sequence = GetClipboardSequenceNumber();
         CloseClipboard();
         original.restore(copied_sequence)?;
         let text = result?;
         ensure!(
-            !text.trim().is_empty(),
+            !text.text.trim().is_empty(),
             "The selection does not contain readable text"
         );
         Ok(text)
+    }
+}
+
+fn html_rtf(bytes: &[u8]) -> Option<Vec<u8>> {
+    use std::sync::OnceLock;
+    let html = std::str::from_utf8(bytes).ok()?;
+    let offset = |key: &str| {
+        html.lines()
+            .find_map(|line| line.strip_prefix(key)?.trim().parse::<usize>().ok())
+    };
+    let fragment = offset("StartFragment:")
+        .zip(offset("EndFragment:"))
+        .and_then(|(start, end)| html.get(start..end))
+        .or_else(|| {
+            let start = html.find("<!--StartFragment-->")? + "<!--StartFragment-->".len();
+            let end = html[start..].find("<!--EndFragment-->")? + start;
+            html.get(start..end)
+        })?;
+    static TOKENS: OnceLock<regex::Regex> = OnceLock::new();
+    let tokens = TOKENS.get_or_init(|| regex::Regex::new(r"(?s)<!--.*?-->|<[^>]*>|[^<]+").unwrap());
+    let mut output = String::from(r"{\rtf1\ansi\deff0{\fonttbl{\f0 Segoe UI;}}\f0\fs24 ");
+    let mut stack: Vec<String> = Vec::new();
+    let mut hidden: Option<String> = None;
+    for token in tokens.find_iter(fragment) {
+        let value = token.as_str();
+        if value.starts_with("<!--") {
+            continue;
+        }
+        if value.starts_with('<') {
+            let tag = value[1..value.len() - 1].trim();
+            let closing = tag.starts_with('/');
+            let tag = tag.trim_start_matches('/').trim();
+            let name = tag
+                .split(|c: char| c.is_whitespace() || c == '/')
+                .next()?
+                .to_ascii_lowercase();
+            if hidden
+                .as_ref()
+                .is_some_and(|hidden| *hidden == name && closing)
+            {
+                hidden = None;
+                continue;
+            }
+            if hidden.is_some() {
+                continue;
+            }
+            if matches!(name.as_str(), "script" | "style" | "head") {
+                if !closing {
+                    hidden = Some(name);
+                }
+                continue;
+            }
+            if name == "br" {
+                output.push_str("\\par ");
+                continue;
+            }
+            let block = matches!(
+                name.as_str(),
+                "p" | "div" | "li" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+            );
+            if closing {
+                if let Some(index) = stack.iter().rposition(|open| *open == name) {
+                    while stack.len() > index {
+                        stack.pop();
+                        output.push('}');
+                    }
+                }
+                if block {
+                    output.push_str("\\par ");
+                }
+                continue;
+            }
+            if matches!(
+                name.as_str(),
+                "img" | "hr" | "meta" | "link" | "input" | "wbr"
+            ) {
+                continue;
+            }
+            output.push('{');
+            stack.push(name.clone());
+            let style = tag.to_ascii_lowercase().replace(char::is_whitespace, "");
+            if matches!(
+                name.as_str(),
+                "b" | "strong" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+            ) || style.contains("font-weight:bold")
+                || style.contains("font-weight:700")
+            {
+                output.push_str("\\b ");
+            }
+            if matches!(name.as_str(), "i" | "em") || style.contains("font-style:italic") {
+                output.push_str("\\i ");
+            }
+            if name == "u"
+                || style.contains("text-decoration:underline")
+                || style.contains("text-decoration-line:underline")
+            {
+                output.push_str("\\ul ");
+            }
+            match name.as_str() {
+                "h1" => output.push_str("\\fs36 "),
+                "h2" => output.push_str("\\fs30 "),
+                "h3" => output.push_str("\\fs28 "),
+                "li" => output.push_str("\\bullet\\tab "),
+                _ => {}
+            }
+        } else if hidden.is_none() {
+            let text = html_escape::decode_html_entities(value);
+            for unit in text.encode_utf16() {
+                match unit {
+                    92 | 123 | 125 => {
+                        output.push('\\');
+                        output.push(char::from_u32(unit as u32)?);
+                    }
+                    9 | 10 | 13 => output.push(' '),
+                    32..=126 => output.push(char::from_u32(unit as u32)?),
+                    _ => output.push_str(&format!("\\u{}?", unit as i16)),
+                }
+            }
+        }
+    }
+    output.extend(std::iter::repeat_n('}', stack.len() + 1));
+    Some(output.into_bytes())
+}
+
+unsafe fn clipboard_bytes_while_open(format: u32) -> Option<Vec<u8>> {
+    unsafe {
+        let handle = GetClipboardData(format);
+        if handle.is_null() {
+            return None;
+        }
+        let size = GlobalSize(handle);
+        if size == 0 || size > 8_000_000 {
+            return None;
+        }
+        let pointer = GlobalLock(handle).cast::<u8>();
+        if pointer.is_null() {
+            return None;
+        }
+        let value = std::slice::from_raw_parts(pointer, size);
+        let end = value
+            .iter()
+            .position(|&byte| byte == 0)
+            .unwrap_or(value.len());
+        let bytes = value[..end].to_vec();
+        GlobalUnlock(handle);
+        Some(bytes)
     }
 }
 
@@ -422,6 +588,30 @@ unsafe fn clipboard_text_while_open() -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn html_clipboard_preserves_nested_styles_and_unicode_without_header_text() {
+        let html = b"Version:1.0\r\nStartFragment:-1\r\nEndFragment:-1\r\n<html><!--StartFragment--><h1>Title &amp; heading</h1><p><b>Bold <i>both</i></b> <span style=\"text-decoration: underline\">Caf\xc3\xa9</span></p><!--EndFragment--></html>";
+        let rtf = String::from_utf8(html_rtf(html).unwrap()).unwrap();
+        assert!(rtf.contains("\\b \\fs36 Title & heading"));
+        assert!(rtf.contains("{\\b Bold {\\i both}}"));
+        assert!(rtf.contains("{\\ul Caf\\u233?}"));
+        assert!(!rtf.contains("Version:"));
+        assert!(rtf.contains("\\par "));
+    }
+
+    #[test]
+    fn html_clipboard_uses_byte_offsets_and_rejects_missing_fragments() {
+        let prefix = "StartFragment:0000000046\r\nEndFragment:0000000054\r\n";
+        let start = prefix.len();
+        let end = start + "<b>X</b>".len();
+        let html =
+            format!("StartFragment:{start:010}\r\nEndFragment:{end:010}\r\n<b>X</b>excluded");
+        let rtf = String::from_utf8(html_rtf(html.as_bytes()).unwrap()).unwrap();
+        assert!(rtf.contains("{\\b X}"));
+        assert!(!rtf.contains("excluded"));
+        assert!(html_rtf(b"not a clipboard HTML fragment").is_none());
+    }
+
     #[test]
     fn configurable_shortcuts_validate_keys_and_protect_ordinary_typing() {
         assert_eq!(

@@ -137,6 +137,18 @@ impl Player {
         self.requested_play.store(false, Ordering::Release);
         self.inner.Pause().context("Pausing audio")
     }
+    pub fn set_rate(&self, rate: f64) -> Result<()> {
+        let mut pending = self.pending_start.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, pending_rate)) = pending.as_mut() {
+            *pending_rate = rate;
+            Ok(())
+        } else {
+            self.inner
+                .PlaybackSession()?
+                .SetPlaybackRate(rate)
+                .context("Changing audio speed")
+        }
+    }
     pub fn seek(&self, position_ms: f64) -> Result<()> {
         self.inner
             .PlaybackSession()?

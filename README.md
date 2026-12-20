@@ -38,7 +38,7 @@ Contents selection follows page navigation and reveals the active section.
 **Fit to Page** (Ctrl+0) fits both dimensions so the entire page is visible.
 The compact playback footer puts
 reading information on the left, previous/play/next buttons in the center, and
-speed adjustment and the active voice on the right. The sentence counter and sentence seek bar are
+the active voice to the left of the speed slider and value on the right. The sentence counter and sentence seek bar are
 removed. Status text wraps only when needed, without reserving a second footer row.
 
 Design references:
@@ -48,7 +48,7 @@ Design references:
 [layout](https://fluent2.microsoft.design/layout) and
 [design tokens](https://fluent2.microsoft.design/design-tokens).
 
-Both architectures pass 65 active Rust tests, formatting, strict Clippy, native
+Both architectures pass 67 active Rust tests, formatting, strict Clippy, native
 layout/scrolling checks and the Kokoro read-along keyboard/focus checks.
 
 Historical FluentDesign2 measurements on an ARM64 PC with the same two-page sample PDF and window size,
@@ -183,19 +183,24 @@ or preparing speech to stop; it also stops PDF/notepad playback. A native
 context menu over the selection can be dismissed automatically. Change or disable the binding
 in **Options**. A conflicting binding leaves the previous shortcut working.
 
-A resizable read-along window appears in the center of the primary screen,
-and takes keyboard focus automatically. It displays the spoken text
-after filtering and pronunciation rules, highlighting the current sentence and
-word and scrolling as needed. It also works while the main window is minimized.
+A resizable, maximizable read-along window appears in the center of the primary screen,
+and takes keyboard focus automatically. Copied RTF preserves rich-text formatting;
+HTML selections retain basic bold, italic, underline, headings and lists. Plain-text
+sources remain plain. Filtering and pronunciation rules still apply to speech,
+with sentence/word highlighting and automatic scrolling. It also works while the main window is minimized.
 Previous, Pause/Resume, and Next buttons control the selected text, not the
 open PDF. Space immediately pauses/resumes; the
 Left/Right arrow keys move to the previous/next sentence. Sentence jumps stay within
-the selection and reuse the same audio clip.
+the selection and reuse the same audio clip. Its speed slider synchronizes with the
+main window and saves the selected rate. Speed changes apply to the current audio
+without re-synthesizing the selection or restarting the popup. When the slider has
+focus, Left/Right adjusts speed instead of changing sentences.
 The window closes automatically when reading finishes or stops; closing it
 manually stops the speech.
 
-Selection capture tries Windows UI Automation, then normal copying. The
-clipboard fallback snapshots and restores clipboard formats unless another
+Selection capture uses Windows UI Automation to find selected text and normal
+copying to retrieve its rich formatting, with plain-text fallback. Copying
+snapshots and restores clipboard formats unless another
 clipboard change intervenes. Protected/non-copyable content and applications
 at a higher privilege level may prevent capture.
 

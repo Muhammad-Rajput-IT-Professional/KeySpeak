@@ -667,7 +667,7 @@ pub(super) fn background(hwnd: HWND) -> COLORREF {
                         p.error
                     };
                 }
-                super::SPEED_LABEL | super::NOTE_STATUS => {
+                super::SPEED_LABEL | super::VOICE_LABEL | super::NOTE_STATUS => {
                     return p.surface;
                 }
                 _ => {}
