@@ -451,6 +451,8 @@ fn control_icon(hwnd: HWND) -> Option<(u16, COLORREF, bool)> {
     let value = text(hwnd);
     let (code, color, tile) = match id {
         super::MENU => (0xe700, 0, false),
+        super::PREV_PAGE => (0xe76b, 0, false),
+        super::NEXT_PAGE => (0xe76c, 0, false),
         super::LIBRARY => (0xe7bc, 0x168ac5, true),
         super::MODE => (
             if value.contains("Notepad") {
@@ -1070,6 +1072,8 @@ fn paint_control(hwnd: HWND, dc: HDC, kind: usize) {
                         | super::THEME
                         | super::OPTIONS
                         | super::CLOSE_PDF
+                        | super::PREV_PAGE
+                        | super::NEXT_PAGE
                 );
             let icon_left = if icon_only {
                 (bounds.right - unit(hwnd, 20)) / 2

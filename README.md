@@ -31,8 +31,8 @@ designs; build this branch with `KeySpeak.bat` to use `MenuDesign`.
 
 Top-level actions live in a named **Menu** at the upper left, with expandable
 File, Workspace, PDF View and Notepad groups, plus Voices & Audio, Speech Rules,
-Dark Mode and Settings. **Alt+M** opens Menu. Only a unified current/total page
-selector remains centered in the header, with the filename on the right.
+Dark Mode and Settings. **Alt+M** opens Menu. A unified current/total page
+selector and previous/next page arrows remain centered in the header, with the filename on the right.
 Enter a page number and press Enter to jump; Page Up/Down remain available.
 Contents selection follows page navigation and reveals the active section.
 **Fit to Page** (Ctrl+0) fits both dimensions so the entire page is visible.
@@ -129,8 +129,8 @@ speakers share one download; Piper models download separately.
 
 Drag the divider to the right of the library/contents sidebar to widen or narrow
 it. Its width is saved; shrinking the window preserves room for the reader.
-The filename sits at the upper right, with a unified page selector centered.
-All other top actions are grouped in Menu. Fit to Page shows the whole page,
+The filename sits at the upper right, with a unified page selector and previous/next arrows centered.
+The arrows disable at the first and last pages. Other top actions are grouped in Menu. Fit to Page shows the whole page,
 and the contents panel follows page changes. The playback footer stays compact and expands only when
 status messages need wrapping; playback is centered and speed stays on the right.
 The Dark Mode menu item toggles light/dark mode and shows the current state with a checkmark.

@@ -477,8 +477,8 @@ impl App {
             (THEME, "Theme"),
             (OPTIONS, "Settings"),
             (CLOSE_PDF, "Close"),
-            (PREV_PAGE, "Previous"),
-            (NEXT_PAGE, "Next"),
+            (PREV_PAGE, "Previous page"),
+            (NEXT_PAGE, "Next page"),
             (ZOOM_OUT, "-"),
             (FIT, "Fit to Page"),
             (ZOOM_IN, "+"),
@@ -519,7 +519,6 @@ impl App {
         );
         for (id, value) in [
             (TITLE, "Open a PDF to begin"),
-            (TOTAL, "/ 0"),
             (ZOOM_LABEL, ""),
             (CONTENTS_TITLE, "Contents & bookmarks"),
             (SPEED_LABEL, ""),
@@ -541,7 +540,7 @@ impl App {
                         | windows_sys::Win32::System::SystemServices::SS_CENTERIMAGE)
                         as isize,
             );
-            for id in [TOTAL, ZOOM_LABEL, SPEED_LABEL] {
+            for id in [ZOOM_LABEL, SPEED_LABEL] {
                 SetWindowLongPtrW(
                     self.h(id),
                     GWL_STYLE,
@@ -567,6 +566,17 @@ impl App {
                 "1",
                 PAGE,
                 WS_TABSTOP | ES_AUTOHSCROLL as u32 | ES_CENTER as u32,
+                self.font,
+            )?,
+        );
+        self.controls.insert(
+            TOTAL,
+            child(
+                self.hwnd,
+                "EDIT",
+                "/ 0",
+                TOTAL,
+                ES_READONLY as u32 | ES_LEFT as u32,
                 self.font,
             )?,
         );
@@ -728,8 +738,6 @@ impl App {
             THEME,
             OPTIONS,
             CLOSE_PDF,
-            PREV_PAGE,
-            NEXT_PAGE,
             ZOOM_OUT,
             FIT,
             ZOOM_IN,
@@ -775,11 +783,27 @@ impl App {
             self.u(64),
             self.u(24),
         );
-        for id in [PAGE_GROUP, PAGE, TOTAL] {
+        pos(
+            self.h(PREV_PAGE),
+            page_left - self.u(40),
+            self.u(8),
+            self.u(32),
+            self.u(32),
+        );
+        pos(
+            self.h(NEXT_PAGE),
+            page_left + self.u(140),
+            self.u(8),
+            self.u(32),
+            self.u(32),
+        );
+        for id in [PAGE_GROUP, PAGE, TOTAL, PREV_PAGE, NEXT_PAGE] {
             show(self.h(id), !self.notepad && !self.sizes.is_empty());
             enable(self.h(id), !self.sizes.is_empty());
         }
-        let title_left = page_left + self.u(144);
+        enable(self.h(PREV_PAGE), self.page > 0);
+        enable(self.h(NEXT_PAGE), self.page + 1 < self.sizes.len());
+        let title_left = page_left + self.u(184);
         pos(
             self.h(TITLE),
             title_left,
@@ -1170,6 +1194,8 @@ impl App {
     }
 
     fn sync_contents(&self) {
+        enable(self.h(PREV_PAGE), self.page > 0);
+        enable(self.h(NEXT_PAGE), self.page + 1 < self.sizes.len());
         let selected = active_contents(&self.toc_entries, self.page);
         let list = self.h(CONTENTS);
         if selected != list_selected(list) {
