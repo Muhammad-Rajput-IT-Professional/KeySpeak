@@ -830,6 +830,13 @@ pub(super) fn draw_list(item: &DRAWITEMSTRUCT) {
                 );
                 let mut text_bounds = row;
                 text_bounds.left += unit(hwnd, 12);
+                if GetDlgCtrlID(hwnd) == super::BOOKS {
+                    let mut close_bounds = row;
+                    close_bounds.left += unit(hwnd, 4);
+                    close_bounds.right = close_bounds.left + unit(hwnd, 24);
+                    glyph(item.hDC, hwnd, 0xe711, &mut close_bounds, foreground);
+                    text_bounds.left += unit(hwnd, 24);
+                }
                 text_bounds.right -= unit(hwnd, 8);
                 caption(
                     item.hDC,

@@ -134,6 +134,11 @@ The arrows disable at the first and last pages. Other top actions are grouped in
 and the contents panel follows page changes. The playback footer stays compact and expands only when
 status messages need wrapping; playback is centered and speed plus voice stay on the right.
 The library highlights the active document even while browsing other entries.
+Each library row has an X on its left. Closing a row removes it and its saved
+position from the library, without deleting the PDF file; reopening starts at
+page 1. Menu > Close PDF does the same for the active document. Switching books
+or exiting Windows normally continues to preserve reading positions.
+The Bookmark position button is removed; automatic progress saving is unchanged.
 The Dark Mode menu item toggles light/dark mode and shows the current state with a checkmark.
 
 Double-click a word to read from it. KeySpeak prepares all speakable

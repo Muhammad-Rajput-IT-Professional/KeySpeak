@@ -485,7 +485,6 @@ impl App {
             (ZOOM_OUT, "-"),
             (FIT, "Fit to Page"),
             (ZOOM_IN, "+"),
-            (BOOKMARK, "Bookmark position"),
             (CACHE, "Clear audio cache"),
             (PREV_SENTENCE, "Previous sentence"),
             (PLAY, "Play"),
@@ -575,7 +574,7 @@ impl App {
                 "EDIT",
                 "1",
                 PAGE,
-                WS_TABSTOP | ES_AUTOHSCROLL as u32 | ES_CENTER as u32,
+                WS_TABSTOP | ES_AUTOHSCROLL as u32 | ES_RIGHT as u32,
                 self.font,
             )?,
         );
@@ -771,6 +770,9 @@ impl App {
         ] {
             show(self.h(id), false);
         }
+        unsafe {
+            SetWindowSubclass(self.h(BOOKS), Some(library_proc), 8, 0);
+        }
         let page_left = (w - self.u(132)) / 2;
         pos(
             self.h(PAGE_GROUP),
@@ -834,7 +836,7 @@ impl App {
         self.footer_text_height = self.measure_footer_text();
         let footer_height = self.footer_text_height.max(34);
         let bottom = h - self.u(16 + footer_height);
-        for id in [BOOKS, CONTENTS, CONTENTS_TITLE, BOOKMARK, CACHE, SPLITTER] {
+        for id in [BOOKS, CONTENTS, CONTENTS_TITLE, CACHE, SPLITTER] {
             show(self.h(id), self.sidebar);
         }
         pos(
@@ -858,14 +860,7 @@ impl App {
             self.u(8),
             toc_y + self.u(27),
             side_content,
-            bottom - toc_y - self.u(108),
-        );
-        pos(
-            self.h(BOOKMARK),
-            self.u(8),
-            bottom - self.u(75),
-            side_content,
-            self.u(30),
+            bottom - toc_y - self.u(72),
         );
         pos(
             self.h(CACHE),
@@ -1036,6 +1031,7 @@ impl App {
     }
 
     fn close_pdf(&mut self) -> Result<()> {
+        let closed = self.doc.clone();
         self.stop();
         self.prefetch_context = None;
         self.speech_pages.clear();
@@ -1059,10 +1055,14 @@ impl App {
         self.page = 0;
         self.sentence = 0;
         self.state.library.last_active_doc_id = None;
+        if let Some(id) = closed {
+            self.state.library.documents.remove(&id);
+        }
         self.state.save_library()?;
         set_text(self.h(TITLE), "Open a PDF to begin");
         set_text(self.h(TOTAL), "/ 0");
         self.refresh_contents();
+        self.refresh_library();
         self.layout();
         self.update_player();
         invalidate(self.canvas);
@@ -1436,7 +1436,6 @@ impl App {
                     self.save_progress()?;
                 }
             }
-            BOOKMARK => self.bookmark()?,
             CACHE => {
                 self.stop();
                 self.send(SpeechJob::Clear(None));
@@ -1912,6 +1911,21 @@ unsafe extern "system" fn window_proc(
             WM_HOTKEY if wparam as i32 == app.hotkey_id => {
                 app.capture_selection();
                 Ok(())
+            }
+            LIBRARY_CLOSE => {
+                let id = app.library_ids.get(wparam).cloned();
+                if let Some(id) = id {
+                    if app.doc.as_ref() == Some(&id) {
+                        app.close_pdf()
+                    } else {
+                        app.state.library.documents.remove(&id);
+                        let result = app.state.save_library();
+                        app.refresh_library();
+                        result
+                    }
+                } else {
+                    Ok(())
+                }
             }
             worker::WORK_READY => app.events(),
             read_along::STOP => {

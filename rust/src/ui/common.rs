@@ -151,6 +151,33 @@ unsafe extern "system" fn scroll_paint_proc(
 }
 
 pub const SIDEBAR_RESIZE: u32 = WM_APP + 70;
+pub const LIBRARY_CLOSE: u32 = WM_APP + 72;
+
+pub unsafe extern "system" fn library_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+    _id: usize,
+    _data: usize,
+) -> isize {
+    unsafe {
+        if matches!(message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP) {
+            let x = lparam as i16 as i32;
+            let width = (32 * super::GetDpiForWindow(hwnd).max(96) / 96) as i32;
+            if (0..width).contains(&x) {
+                let hit = SendMessageW(hwnd, LB_ITEMFROMPOINT, 0, lparam) as u32;
+                if hit >> 16 == 0 {
+                    if message == WM_LBUTTONUP {
+                        PostMessageW(GetParent(hwnd), LIBRARY_CLOSE, (hit & 0xffff) as usize, 0);
+                    }
+                    return 0;
+                }
+            }
+        }
+        DefSubclassProc(hwnd, message, wparam, lparam)
+    }
+}
 
 pub unsafe extern "system" fn splitter_proc(
     hwnd: HWND,
