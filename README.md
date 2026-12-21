@@ -134,7 +134,9 @@ The arrows disable at the first and last pages. Other top actions are grouped in
 and the contents panel follows page changes. The playback footer stays compact and expands only when
 status messages need wrapping; playback is centered and speed plus voice stay on the right.
 The library highlights the active document even while browsing other entries.
-Each library row has an X on its left. Closing a row removes it and its saved
+Hovering over a library row slides an X into view on its left; leaving the row
+slides it away. Animation timers stop when the transition finishes.
+Closing a row removes it and its saved
 position from the library, without deleting the PDF file; reopening starts at
 page 1. Menu > Close PDF does the same for the active document. Switching books
 or exiting Windows normally continues to preserve reading positions.

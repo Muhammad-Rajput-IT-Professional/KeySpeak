@@ -152,6 +152,36 @@ unsafe extern "system" fn scroll_paint_proc(
 
 pub const SIDEBAR_RESIZE: u32 = WM_APP + 70;
 pub const LIBRARY_CLOSE: u32 = WM_APP + 72;
+const LIBRARY_ANIMATION: usize = 81;
+const LIBRARY_ROW: windows::core::PCWSTR = windows::core::w!("KeySpeak.Library.HoverRow");
+const LIBRARY_REVEAL: windows::core::PCWSTR = windows::core::w!("KeySpeak.Library.Reveal");
+const LIBRARY_TARGET: windows::core::PCWSTR = windows::core::w!("KeySpeak.Library.Target");
+
+pub fn library_reveal(hwnd: HWND, row: usize) -> i32 {
+    unsafe {
+        if GetPropW(hwnd, LIBRARY_ROW.as_ptr()) as usize == row + 1 {
+            GetPropW(hwnd, LIBRARY_REVEAL.as_ptr()) as i32
+        } else {
+            0
+        }
+    }
+}
+
+unsafe fn library_hover(hwnd: HWND, row: usize) {
+    unsafe {
+        let current = GetPropW(hwnd, LIBRARY_ROW.as_ptr()) as usize;
+        if row != 0 && current != row {
+            SetPropW(hwnd, LIBRARY_ROW.as_ptr(), row as *mut c_void);
+            RemovePropW(hwnd, LIBRARY_REVEAL.as_ptr());
+        }
+        let target = usize::from(row != 0);
+        if target != GetPropW(hwnd, LIBRARY_TARGET.as_ptr()) as usize || current != row {
+            SetPropW(hwnd, LIBRARY_TARGET.as_ptr(), target as *mut c_void);
+            SetTimer(hwnd, LIBRARY_ANIMATION, 16, None);
+            invalidate(hwnd);
+        }
+    }
+}
 
 pub unsafe extern "system" fn library_proc(
     hwnd: HWND,
@@ -162,12 +192,63 @@ pub unsafe extern "system" fn library_proc(
     _data: usize,
 ) -> isize {
     unsafe {
+        match message {
+            WM_MOUSEMOVE => {
+                let hit = SendMessageW(hwnd, LB_ITEMFROMPOINT, 0, lparam) as u32;
+                library_hover(
+                    hwnd,
+                    if hit >> 16 == 0 {
+                        (hit & 0xffff) as usize + 1
+                    } else {
+                        0
+                    },
+                );
+                let mut tracking = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    ..Default::default()
+                };
+                TrackMouseEvent(&mut tracking);
+            }
+            WM_MOUSELEAVE => library_hover(hwnd, 0),
+            WM_TIMER if wparam == LIBRARY_ANIMATION => {
+                let value = GetPropW(hwnd, LIBRARY_REVEAL.as_ptr()) as i32;
+                let target = if GetPropW(hwnd, LIBRARY_TARGET.as_ptr()).is_null() {
+                    0
+                } else {
+                    8
+                };
+                let next = if value < target {
+                    value + 1
+                } else {
+                    (value - 1).max(target)
+                };
+                SetPropW(hwnd, LIBRARY_REVEAL.as_ptr(), next as usize as *mut c_void);
+                if next == target {
+                    KillTimer(hwnd, LIBRARY_ANIMATION);
+                    if next == 0 {
+                        RemovePropW(hwnd, LIBRARY_ROW.as_ptr());
+                    }
+                }
+                invalidate(hwnd);
+                return 0;
+            }
+            LB_RESETCONTENT | WM_MOUSEWHEEL | WM_VSCROLL | WM_NCDESTROY => {
+                KillTimer(hwnd, LIBRARY_ANIMATION);
+                RemovePropW(hwnd, LIBRARY_ROW.as_ptr());
+                RemovePropW(hwnd, LIBRARY_REVEAL.as_ptr());
+                RemovePropW(hwnd, LIBRARY_TARGET.as_ptr());
+                invalidate(hwnd);
+            }
+            _ => {}
+        }
         if matches!(message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP) {
             let x = lparam as i16 as i32;
             let width = (32 * super::GetDpiForWindow(hwnd).max(96) / 96) as i32;
             if (0..width).contains(&x) {
                 let hit = SendMessageW(hwnd, LB_ITEMFROMPOINT, 0, lparam) as u32;
-                if hit >> 16 == 0 {
+                if hit >> 16 == 0 && library_reveal(hwnd, (hit & 0xffff) as usize) > 0 {
                     if message == WM_LBUTTONUP {
                         PostMessageW(GetParent(hwnd), LIBRARY_CLOSE, (hit & 0xffff) as usize, 0);
                     }

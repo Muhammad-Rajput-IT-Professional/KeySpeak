@@ -831,11 +831,23 @@ pub(super) fn draw_list(item: &DRAWITEMSTRUCT) {
                 let mut text_bounds = row;
                 text_bounds.left += unit(hwnd, 12);
                 if GetDlgCtrlID(hwnd) == super::BOOKS {
-                    let mut close_bounds = row;
-                    close_bounds.left += unit(hwnd, 4);
-                    close_bounds.right = close_bounds.left + unit(hwnd, 24);
-                    glyph(item.hDC, hwnd, 0xe711, &mut close_bounds, foreground);
-                    text_bounds.left += unit(hwnd, 24);
+                    let reveal = unit(hwnd, 24) * library_reveal(hwnd, item.itemID as usize) / 8;
+                    if reveal > 0 {
+                        let clip = SaveDC(item.hDC);
+                        IntersectClipRect(
+                            item.hDC,
+                            row.left + unit(hwnd, 4),
+                            row.top,
+                            row.left + unit(hwnd, 4) + reveal,
+                            row.bottom,
+                        );
+                        let mut close_bounds = row;
+                        close_bounds.left += unit(hwnd, 4) + reveal - unit(hwnd, 24);
+                        close_bounds.right = close_bounds.left + unit(hwnd, 24);
+                        glyph(item.hDC, hwnd, 0xe711, &mut close_bounds, foreground);
+                        RestoreDC(item.hDC, clip);
+                    }
+                    text_bounds.left += reveal;
                 }
                 text_bounds.right -= unit(hwnd, 8);
                 caption(
