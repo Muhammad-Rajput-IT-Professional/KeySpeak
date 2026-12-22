@@ -658,9 +658,8 @@ impl Local {
             "Invalid model speaker ID"
         );
         let rate = self.sample_rate;
-        // Accelerated Kokoro inference can swallow opening phonemes. Speed up playback instead.
-        let playback_rate = if voice.engine == "kokoro" { speed } else { 1.0 };
-        let native_speed = speed / playback_rate;
+        // Keep model phonemes at their natural duration; change listening speed in playback.
+        let playback_rate = speed;
         let lead = 300.0 * playback_rate;
         let trail = 250.0 * playback_rate / speed.max(1.0);
         let mut samples = vec![0.0; (rate as f64 * lead / 1000.0) as usize];
@@ -677,7 +676,7 @@ impl Local {
                     self.handle,
                     text.as_ptr(),
                     voice.speaker,
-                    native_speed as f32,
+                    1.0,
                     cancelled_callback,
                     cancel as *const AtomicBool as *mut c_void,
                 )
@@ -905,6 +904,7 @@ mod tests {
         for (engine, id, root) in [
             ("kokoro", "am_adam", appdata.join("Speakaloud")),
             ("piper", "en_GB-alan-medium", appdata.join("SpeakaloudRust")),
+            ("piper", "en_US-ryan-low", appdata.join("SpeakaloudRust")),
         ] {
             let voice = voices::resolve(engine, id);
             let directory = root
@@ -935,13 +935,19 @@ mod tests {
                     .position(|word| word.word == "The")
                     .unwrap();
                 let before = &clip.word_boundaries[next - 1];
-                if engine == "kokoro" {
+                {
                     let pcm = &bytes[44 + lead..byte_offset(clip.word_boundaries[next].offset_ms)];
                     if let Some(reference) = reference {
-                        // Vocoder noise can move the silent-tail cutoff slightly.
+                        // VITS duration prediction is stochastic even with a fixed speed.
+                        let tolerance = if engine == "piper" {
+                            reference / 5
+                        } else {
+                            local.sample_rate as usize / 10
+                        };
                         assert!(
-                            pcm.len().abs_diff(reference) <= local.sample_rate as usize / 10,
-                            "Changing playback speed must not discard generated phonemes"
+                            pcm.len().abs_diff(reference) <= tolerance,
+                            "Changing playback speed must retain natural-rate speech: {id}, speed={speed}, bytes={}, reference={reference}",
+                            pcm.len()
                         );
                     } else {
                         reference = Some(pcm.len());

@@ -344,6 +344,8 @@ pub(crate) fn check_cancel(cancel: &AtomicBool) -> Result<()> {
 fn cache_key(text: &str, voice: &Voice, speed: f64, pitch: i32, volume: i32) -> String {
     let version = if voice.engine == "cloud" {
         "native-v1"
+    } else if voice.engine == "piper" {
+        "native-piper-v4"
     } else {
         "native-local-v3"
     };

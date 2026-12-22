@@ -161,8 +161,8 @@ For offline voices, clicking inside a sentence synthesizes and caches the
 exact suffix instead of cutting into a word using estimated timings.
 Sentence starts preserve their audio lead-in and quiet opening phonemes at every speed.
 Native silence compression is disabled; only effectively silent trailing audio is shortened.
-Kokoro synthesizes at normal speed and Windows applies the selected playback rate,
-avoiding opening-phoneme loss during accelerated model inference. Initial uncached
+Kokoro and Piper synthesize at normal speed and Windows applies the selected playback rate,
+avoiding phoneme compression during accelerated model inference. Initial uncached
 speech still needs synthesis; instant reuse applies once the audio is ready.
 
 Preparation follows the selected voice, speed, prosody, and saved speech
@@ -201,6 +201,8 @@ in **Options**. A conflicting binding leaves the previous shortcut working.
 
 A resizable, maximizable read-along window appears in the center of the primary screen,
 and takes keyboard focus automatically. Copied RTF preserves rich-text formatting;
+the popup uses theme-readable display colors so copied black/white text stays
+visible outside the active highlight, without changing the saved notepad or source.
 HTML selections retain basic bold, italic, underline, headings and lists. Plain-text
 sources remain plain. Filtering and pronunciation rules still apply to speech,
 with sentence/word highlighting and automatic scrolling. It also works while the main window is minimized.
