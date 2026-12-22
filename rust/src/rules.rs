@@ -335,24 +335,14 @@ fn expand(replacement: &str, captures: &Captures<'_>) -> String {
 }
 
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
-    atomic_write_with(path, |file| {
-        use std::io::Write;
-        file.write_all(bytes)?;
-        Ok(())
-    })
-}
-
-pub(crate) fn atomic_write_with(
-    path: &Path,
-    write: impl FnOnce(&mut fs::File) -> Result<()>,
-) -> Result<()> {
     let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
     let result: Result<()> = (|| {
+        use std::io::Write;
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&temporary)?;
-        write(&mut file)?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
         #[cfg(windows)]
@@ -383,22 +373,6 @@ pub(crate) fn atomic_write_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn interrupted_stream_preserves_previous_file_and_removes_partial_output() -> Result<()> {
-        use std::io::Write;
-        let directory = tempfile::tempdir()?;
-        let path = directory.path().join("clip.wav");
-        fs::write(&path, b"previous audio")?;
-        let result = atomic_write_with(&path, |file| {
-            file.write_all(b"partial replacement")?;
-            anyhow::bail!("Cancelled")
-        });
-        assert!(result.is_err());
-        assert_eq!(fs::read(&path)?, b"previous audio");
-        assert_eq!(fs::read_dir(directory.path())?.count(), 1);
-        Ok(())
-    }
 
     #[test]
     fn native_defaults_and_order() {

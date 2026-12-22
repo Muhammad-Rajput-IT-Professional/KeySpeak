@@ -54,7 +54,6 @@ pub struct Editor {
     font_scale: f64,
     highlight: Option<Highlight>,
     dark: bool,
-    reader_colors: bool,
 }
 
 const SENTENCE_COLOR: i32 = 0x00f3_d6b2; // COLORREF: #b2d6f3
@@ -120,7 +119,6 @@ impl Editor {
             document,
             font_scale: 1.0,
             highlight: None,
-            reader_colors: false,
             dark: false,
         };
         // Explicitly remove the small legacy EDIT text limit; no horizontal
@@ -372,11 +370,6 @@ impl Editor {
     pub fn set_theme(&mut self, dark: bool) {
         self.dark = dark;
         let _ = self.apply_theme();
-    }
-
-    pub fn use_reader_colors(&mut self) -> Result<()> {
-        self.reader_colors = true;
-        self.apply_theme()
     }
 
     fn apply_theme(&self) -> Result<()> {
@@ -704,12 +697,8 @@ impl Editor {
                 // The original background, including mixed user colors, is
                 // never modified, copied into clipboard RTF, or added to undo.
                 font.Reset(tomApplyTmp)?;
-                font.SetBackColor(color.unwrap_or(if self.reader_colors {
-                    if self.dark { 0x0020_2020 } else { 0x00ff_ffff }
-                } else {
-                    tomUndefined.0
-                }))?;
-                font.SetForeColor(if automatic || self.reader_colors {
+                font.SetBackColor(color.unwrap_or(tomUndefined.0))?;
+                font.SetForeColor(if automatic {
                     if color.is_some() {
                         0
                     } else if self.dark {
@@ -1358,26 +1347,6 @@ pub fn verify() -> Result<()> {
         editor.text() == imported.text,
         "Imported RTF failed draft round trip"
     );
-    #[cfg(test)]
-    {
-        editor.set_scale(1.0);
-        editor.import_rtf(br"{\rtf1\ansi{\colortbl;\red0\green0\blue0;\red255\green255\blue255;}\cf1\b First sentence.\b0\par\cf2\i Second sentence.\i0}")?;
-        let original = editor.export()?.rtf;
-        editor.use_reader_colors()?;
-        let sentences = crate::text::parse_draft(&editor.text());
-        for dark in [true, false] {
-            editor.set_theme(dark);
-            tests::verify_reader_rendering(&editor, dark)?;
-            editor.highlight_inner(&sentences[0], 0, false, true, true)?;
-            editor.highlight_inner(&sentences[1], 0, false, true, true)?;
-            editor.clear_highlight_inner()?;
-            tests::verify_reader_rendering(&editor, dark)?;
-            ensure!(
-                editor.export()?.rtf == original,
-                "Reader colors changed copied formatting"
-            );
-        }
-    }
     Ok(())
 }
 
@@ -1386,50 +1355,6 @@ mod tests {
     use super::*;
 
     pub(super) fn verify_dark_rendering(editor: &Editor) -> Result<()> {
-        let data = render_pixels(editor)?;
-        let light = data
-            .iter()
-            .filter(|c| (**c & 0x00ffffff) == 0x00ededed)
-            .count();
-        let original_background = data
-            .iter()
-            .filter(|c| (**c & 0x00ffffff) == 0x00aaffaa)
-            .count();
-        ensure!(light > 0, "No themed foreground pixels");
-        ensure!(
-            original_background > 0,
-            "Temporary formatting hid original background"
-        );
-        Ok(())
-    }
-
-    pub(super) fn verify_reader_rendering(editor: &Editor, dark: bool) -> Result<()> {
-        let data = render_pixels(editor)?;
-        let foreground = if dark { 0x00ededed } else { 0x00181818 };
-        let text = editor.text();
-        let mut second = POINT::default();
-        send(
-            editor.hwnd,
-            windows_sys::Win32::UI::Controls::EM_POSFROMCHAR,
-            &mut second as *mut POINT as usize,
-            (text.find('\n').unwrap() + 1) as isize,
-        );
-        ensure!(second.y > 0, "Reader fixture must contain two lines");
-        let split = second.y as usize;
-        for (start, end) in [(0, split), (split, (split + 50).min(480))] {
-            let count = data[start * 640..end * 640]
-                .iter()
-                .filter(|pixel| (**pixel & 0xffffff) == foreground)
-                .count();
-            ensure!(
-                count > 0,
-                "Copied paragraph invisible (dark={dark}, rows={start}..{end})"
-            );
-        }
-        Ok(())
-    }
-
-    fn render_pixels(editor: &Editor) -> Result<Vec<u32>> {
         use windows_sys::Win32::Graphics::Gdi::*;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             MoveWindow, PRF_CLIENT, PRF_ERASEBKGND, SW_SHOW, ShowWindow, WM_PRINTCLIENT,
@@ -1462,12 +1387,25 @@ mod tests {
                 (PRF_CLIENT | PRF_ERASEBKGND) as isize,
             );
             let data = std::slice::from_raw_parts(pixels.cast::<u32>(), 640 * 480);
-            let data = data.to_vec();
+            let light = data
+                .iter()
+                .filter(|c| (**c & 0x00ffffff) == 0x00ededed)
+                .count();
+            let black = data.iter().filter(|c| (**c & 0x00ffffff) == 0).count();
+            let original_background = data
+                .iter()
+                .filter(|c| (**c & 0x00ffffff) == 0x00aaffaa)
+                .count();
             SelectObject(dc, old);
             DeleteObject(bitmap);
             DeleteDC(dc);
-            Ok(data)
+            ensure!(light > 0, "No themed foreground pixels (black={black})");
+            ensure!(
+                original_background > 0,
+                "Temporary formatting hid original background"
+            );
         }
+        Ok(())
     }
 
     #[test]

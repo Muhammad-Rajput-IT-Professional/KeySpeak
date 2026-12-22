@@ -91,7 +91,6 @@ impl ReadAlong {
             let value = editor.text();
             editor.set_scale(1.3);
             editor.set_theme(dark);
-            editor.use_reader_colors()?;
             unsafe {
                 SendMessageW(editor.hwnd, EM_SETREADONLY, 1, 0);
                 ShowWindow(editor.hwnd, SW_SHOWNOACTIVATE);

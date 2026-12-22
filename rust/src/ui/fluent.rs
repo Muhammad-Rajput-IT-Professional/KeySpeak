@@ -207,9 +207,6 @@ fn unit(hwnd: HWND, value: i32) -> i32 {
 }
 
 fn fill(dc: HDC, bounds: &RECT, color: COLORREF) {
-    if super::renderer::fill(dc, bounds, color) {
-        return;
-    }
     unsafe {
         SetDCBrushColor(dc, color);
         FillRect(dc, bounds, GetStockObject(DC_BRUSH) as HBRUSH);
@@ -234,9 +231,6 @@ pub(super) fn backdrop(dc: HDC, bounds: &RECT) {
             0xfaeef0,
         ]
     };
-    if super::renderer::backdrop(dc, bounds, &colors.map(rgb)) {
-        return;
-    }
     let vertices: [TRIVERTEX; 9] = std::array::from_fn(|index| {
         let color = rgb(colors[index]);
         TRIVERTEX {
@@ -437,9 +431,6 @@ pub(super) fn scrollbars(hwnd: HWND) {
 }
 
 fn glyph(dc: HDC, hwnd: HWND, code: u16, bounds: &mut RECT, color: COLORREF) {
-    if super::renderer::glyph(dc, visual_font(hwnd, false), code, bounds, color) {
-        return;
-    }
     unsafe {
         let old = SelectObject(dc, visual_font(hwnd, false));
         SetBkMode(dc, TRANSPARENT as i32);
@@ -580,9 +571,6 @@ pub(super) fn welcome(hwnd: HWND, dc: HDC) {
 }
 
 fn rounded(dc: HDC, bounds: &RECT, background: COLORREF, stroke: COLORREF, radius: i32) {
-    if super::renderer::rounded(dc, bounds, Some(background), stroke, radius, 1.0) {
-        return;
-    }
     unsafe {
         let brush = SelectObject(dc, GetStockObject(DC_BRUSH));
         let pen = SelectObject(dc, GetStockObject(DC_PEN));
@@ -694,14 +682,6 @@ pub(super) fn background(hwnd: HWND) -> COLORREF {
 }
 
 pub(super) fn erase(hwnd: HWND, dc: HDC) {
-    let bounds = client(hwnd);
-    if super::renderer::present(dc, &bounds, |buffer| erase_content(hwnd, buffer)) {
-        return;
-    }
-    erase_content(hwnd, dc);
-}
-
-fn erase_content(hwnd: HWND, dc: HDC) {
     let p = colors();
     let bounds = client(hwnd);
     backdrop(dc, &bounds);
@@ -935,16 +915,6 @@ fn focus(dc: HDC, hwnd: HWND, bounds: &RECT) {
             } else {
                 palette.text
             };
-            if super::renderer::rounded(
-                dc,
-                &inner,
-                None,
-                color,
-                unit(hwnd, 3),
-                unit(hwnd, 2) as f32,
-            ) {
-                return;
-            }
             let pen = CreatePen(PS_SOLID, unit(hwnd, 2), color);
             let old_pen = SelectObject(dc, pen);
             let old_brush = SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
@@ -1189,29 +1159,18 @@ fn paint_control(hwnd: HWND, dc: HDC, kind: usize) {
         if kind == 2 || GetDlgCtrlID(hwnd) == super::MENU {
             let x = bounds.right - unit(hwnd, 15);
             let y = bounds.bottom / 2;
-            if !super::renderer::lines(
+            let pen = CreatePen(PS_SOLID, unit(hwnd, 1), foreground);
+            let previous = SelectObject(dc, pen);
+            MoveToEx(
                 dc,
-                &[
-                    (x - unit(hwnd, 4), y - unit(hwnd, 2)),
-                    (x, y + unit(hwnd, 2)),
-                    (x + unit(hwnd, 4), y - unit(hwnd, 2)),
-                ],
-                foreground,
-                unit(hwnd, 1) as f32,
-            ) {
-                let pen = CreatePen(PS_SOLID, unit(hwnd, 1), foreground);
-                let previous = SelectObject(dc, pen);
-                MoveToEx(
-                    dc,
-                    x - unit(hwnd, 4),
-                    y - unit(hwnd, 2),
-                    std::ptr::null_mut(),
-                );
-                LineTo(dc, x, y + unit(hwnd, 2));
-                LineTo(dc, x + unit(hwnd, 4), y - unit(hwnd, 2));
-                SelectObject(dc, previous);
-                DeleteObject(pen);
-            }
+                x - unit(hwnd, 4),
+                y - unit(hwnd, 2),
+                std::ptr::null_mut(),
+            );
+            LineTo(dc, x, y + unit(hwnd, 2));
+            LineTo(dc, x + unit(hwnd, 4), y - unit(hwnd, 2));
+            SelectObject(dc, previous);
+            DeleteObject(pen);
         }
         focus(dc, hwnd, &bounds);
     }

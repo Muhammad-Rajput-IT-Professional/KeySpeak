@@ -48,16 +48,7 @@ Design references:
 [layout](https://fluent2.microsoft.design/layout) and
 [design tokens](https://fluent2.microsoft.design/design-tokens).
 
-Custom rounded surfaces, icon glyphs, focus rings, dropdown chevrons and ambient
-gradients use antialiased GDI+. GDI remains for native-control text/compatibility
-and final PDF bitmap presentation; custom decoration uses it only as a fallback.
-DWM independently handles window corners, title-bar theme and system backdrop.
-GDI+ is provided by Windows; no additional UI runtime is bundled.
-Decorative window backgrounds are assembled in a temporary offscreen buffer and
-presented in one blit to avoid showing intermediate gradient/card drawing; the
-buffer is released immediately after painting.
-
-Both architectures pass 68 active Rust tests, formatting, strict Clippy, native
+Both architectures pass 67 active Rust tests, formatting, strict Clippy, native
 layout/scrolling checks and the Kokoro read-along keyboard/focus checks.
 
 Historical FluentDesign2 measurements on an ARM64 PC with the same two-page sample PDF and window size,
@@ -140,11 +131,7 @@ Drag the divider to the right of the library/contents sidebar to widen or narrow
 it. Its width is saved; shrinking the window preserves room for the reader.
 The filename sits at the upper right, with a unified page selector and previous/next arrows centered.
 The arrows disable at the first and last pages. Other top actions are grouped in Menu. Fit to Page shows the whole page,
-and the contents panel follows page changes. A single click or keyboard selection
-in Contents & bookmarks navigates immediately. Stroked PDF text uses bounded
-supersampling to avoid PDFium's overly thick minimum-pixel glyph strokes; only
-the display-resolution bitmap is retained afterward.
-The playback footer stays compact and expands only when
+and the contents panel follows page changes. The playback footer stays compact and expands only when
 status messages need wrapping; playback is centered and speed plus voice stay on the right.
 The library highlights the active document even while browsing other entries.
 Hovering over a library row slides an X into view on its left; leaving the row
@@ -165,15 +152,9 @@ For offline voices, clicking inside a sentence synthesizes and caches the
 exact suffix instead of cutting into a word using estimated timings.
 Sentence starts preserve their audio lead-in and quiet opening phonemes at every speed.
 Native silence compression is disabled; only effectively silent trailing audio is shortened.
-Kokoro and Piper synthesize at normal speed and Windows applies the selected playback rate,
-avoiding phoneme compression during accelerated model inference. Initial uncached
+Kokoro synthesizes at normal speed and Windows applies the selected playback rate,
+avoiding opening-phoneme loss during accelerated model inference. Initial uncached
 speech still needs synthesis; instant reuse applies once the audio is ready.
-Local synthesis writes PCM to an atomic WAV file chunk by chunk, rather than
-retaining the entire selection's floating-point samples and a second WAV buffer.
-Popup reading stops unrelated background preparation and releases the offline
-model once its clip is ready. Speed changes and sentence navigation use that clip
-without keeping the model loaded. Uncached inference still temporarily needs
-the model and its native working buffers.
 
 Preparation follows the selected voice, speed, prosody, and saved speech
 rules. Audio stays on disk, not as four pages of decoded audio in RAM.
@@ -211,8 +192,6 @@ in **Options**. A conflicting binding leaves the previous shortcut working.
 
 A resizable, maximizable read-along window appears in the center of the primary screen,
 and takes keyboard focus automatically. Copied RTF preserves rich-text formatting;
-the popup uses theme-readable display colors so copied black/white text stays
-visible outside the active highlight, without changing the saved notepad or source.
 HTML selections retain basic bold, italic, underline, headings and lists. Plain-text
 sources remain plain. Filtering and pronunciation rules still apply to speech,
 with sentence/word highlighting and automatic scrolling. It also works while the main window is minimized.

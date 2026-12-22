@@ -5,7 +5,6 @@ pub mod editor;
 mod fluent;
 mod playback;
 mod read_along;
-mod renderer;
 
 use crate::{
     models::*,
@@ -1423,7 +1422,7 @@ impl App {
                     self.open(PathBuf::from(&doc.file_path));
                 }
             }
-            CONTENTS if notification == LBN_SELCHANGE || notification == LBN_DBLCLK => {
+            CONTENTS if notification == LBN_DBLCLK => {
                 if let Some((index, toc)) = list_selected(self.h(CONTENTS))
                     .and_then(|i| self.toc_entries.get(i).cloned().map(|toc| (i, toc)))
                 {
