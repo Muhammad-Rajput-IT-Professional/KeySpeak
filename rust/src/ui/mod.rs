@@ -5,6 +5,7 @@ pub mod editor;
 mod fluent;
 mod playback;
 mod read_along;
+mod renderer;
 
 use crate::{
     models::*,

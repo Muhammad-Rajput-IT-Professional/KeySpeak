@@ -48,7 +48,13 @@ Design references:
 [layout](https://fluent2.microsoft.design/layout) and
 [design tokens](https://fluent2.microsoft.design/design-tokens).
 
-Both architectures pass 67 active Rust tests, formatting, strict Clippy, native
+Custom rounded surfaces, icon glyphs, focus rings, dropdown chevrons and ambient
+gradients use antialiased GDI+. GDI remains for native-control text/compatibility
+and final PDF bitmap presentation; custom decoration uses it only as a fallback.
+DWM independently handles window corners, title-bar theme and system backdrop.
+GDI+ is provided by Windows; no additional UI runtime is bundled.
+
+Both architectures pass 68 active Rust tests, formatting, strict Clippy, native
 layout/scrolling checks and the Kokoro read-along keyboard/focus checks.
 
 Historical FluentDesign2 measurements on an ARM64 PC with the same two-page sample PDF and window size,
