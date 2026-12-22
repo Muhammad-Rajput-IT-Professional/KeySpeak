@@ -232,6 +232,47 @@ pub(super) fn fill(dc: HDC, bounds: &windows_sys::Win32::Foundation::RECT, color
     }
 }
 
+pub(super) fn present(
+    dc: HDC,
+    bounds: &windows_sys::Win32::Foundation::RECT,
+    draw: impl FnOnce(HDC),
+) -> bool {
+    let width = bounds.right - bounds.left;
+    let height = bounds.bottom - bounds.top;
+    if width <= 0 || height <= 0 {
+        return true;
+    }
+    unsafe {
+        let buffer = CreateCompatibleDC(dc);
+        if buffer.is_null() {
+            return false;
+        }
+        let bitmap = CreateCompatibleBitmap(dc, width, height);
+        if bitmap.is_null() {
+            DeleteDC(buffer);
+            return false;
+        }
+        let previous = SelectObject(buffer, bitmap);
+        SetViewportOrgEx(buffer, -bounds.left, -bounds.top, std::ptr::null_mut());
+        draw(buffer);
+        let result = BitBlt(
+            dc,
+            bounds.left,
+            bounds.top,
+            width,
+            height,
+            buffer,
+            bounds.left,
+            bounds.top,
+            SRCCOPY,
+        ) != 0;
+        SelectObject(buffer, previous);
+        DeleteObject(bitmap);
+        DeleteDC(buffer);
+        result
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,6 +357,15 @@ mod tests {
                 assert_eq!(GetPixel(dc, 23, 32), 0);
                 assert_eq!(GetPixel(dc, 40, 32), 0);
             }
+            let saved = SaveDC(dc);
+            IntersectClipRect(dc, 28, 28, 36, 36);
+            assert!(present(dc, &surface, |buffer| {
+                assert!(fill(buffer, &surface, 0xffffff));
+                assert_eq!(GetPixel(dc, 32, 32), 0x808080);
+            }));
+            RestoreDC(dc, saved);
+            assert_eq!(GetPixel(dc, 32, 32), 0xffffff);
+            assert_eq!(GetPixel(dc, 24, 24), 0x808080);
             SelectObject(dc, previous);
             DeleteObject(bitmap);
             DeleteDC(dc);

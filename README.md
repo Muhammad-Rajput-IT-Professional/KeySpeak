@@ -53,6 +53,9 @@ gradients use antialiased GDI+. GDI remains for native-control text/compatibilit
 and final PDF bitmap presentation; custom decoration uses it only as a fallback.
 DWM independently handles window corners, title-bar theme and system backdrop.
 GDI+ is provided by Windows; no additional UI runtime is bundled.
+Decorative window backgrounds are assembled in a temporary offscreen buffer and
+presented in one blit to avoid showing intermediate gradient/card drawing; the
+buffer is released immediately after painting.
 
 Both architectures pass 68 active Rust tests, formatting, strict Clippy, native
 layout/scrolling checks and the Kokoro read-along keyboard/focus checks.

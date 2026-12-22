@@ -694,6 +694,14 @@ pub(super) fn background(hwnd: HWND) -> COLORREF {
 }
 
 pub(super) fn erase(hwnd: HWND, dc: HDC) {
+    let bounds = client(hwnd);
+    if super::renderer::present(dc, &bounds, |buffer| erase_content(hwnd, buffer)) {
+        return;
+    }
+    erase_content(hwnd, dc);
+}
+
+fn erase_content(hwnd: HWND, dc: HDC) {
     let p = colors();
     let bounds = client(hwnd);
     backdrop(dc, &bounds);
