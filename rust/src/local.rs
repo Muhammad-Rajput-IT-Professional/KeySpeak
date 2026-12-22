@@ -1,6 +1,6 @@
 use crate::{
     models::{AudioClip, Voice, WordBoundary},
-    rules::atomic_write,
+    rules::{atomic_write, atomic_write_with},
     speech::{check_cancel, chunk},
     voices,
 };
@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{
     ffi::{CStr, CString, c_char, c_void},
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{Read, Seek, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -662,65 +662,72 @@ impl Local {
         let playback_rate = speed;
         let lead = 300.0 * playback_rate;
         let trail = 250.0 * playback_rate / speed.max(1.0);
-        let mut samples = vec![0.0; (rate as f64 * lead / 1000.0) as usize];
         let chunks: Vec<_> = crate::text::parse_draft(text)
             .iter()
             .flat_map(|sentence| chunk(&sentence.text(), 220))
             .collect();
         let mut boundaries = Vec::new();
-        for value in &chunks {
+        let mut sample_count = (rate as f64 * lead / 1000.0) as usize;
+        atomic_write_with(path, |file| {
+            write_wave_header(file, 0, rate)?;
+            write_silence(file, sample_count)?;
+            for value in &chunks {
+                check_cancel(cancel)?;
+                let text = CString::new(value.as_str())?;
+                let pointer = unsafe {
+                    (self.generate)(
+                        self.handle,
+                        text.as_ptr(),
+                        voice.speaker,
+                        1.0,
+                        cancelled_callback,
+                        cancel as *const AtomicBool as *mut c_void,
+                    )
+                };
+                ensure!(!pointer.is_null(), "Local speech generation failed");
+                let audio = NativeAudio {
+                    pointer,
+                    destroy: self.destroy_audio,
+                };
+                check_cancel(cancel)?;
+                let generated = unsafe { &*audio.pointer };
+                ensure!(
+                    generated.n > 0
+                        && generated.n <= rate * 60 * 10
+                        && !generated.samples.is_null()
+                        && generated.sample_rate == rate,
+                    "Invalid audio returned by native speech model"
+                );
+                let generated = trim_silent_tail(
+                    unsafe { std::slice::from_raw_parts(generated.samples, generated.n as usize) },
+                    rate,
+                );
+                let offset = sample_count as f64 * 1000.0 / rate as f64;
+                let duration = generated.len() as f64 * 1000.0 / rate as f64;
+                boundaries.extend(
+                    estimate_boundaries(value, duration, 0.0, 0.0)
+                        .into_iter()
+                        .map(|mut word| {
+                            word.offset_ms += offset;
+                            word
+                        }),
+                );
+                sample_count += generated.len();
+                ensure!(
+                    sample_count <= rate as usize * 60 * 60,
+                    "Local speech exceeds one hour safety limit"
+                );
+                write_pcm(file, generated)?;
+            }
             check_cancel(cancel)?;
-            let text = CString::new(value.as_str())?;
-            let pointer = unsafe {
-                (self.generate)(
-                    self.handle,
-                    text.as_ptr(),
-                    voice.speaker,
-                    1.0,
-                    cancelled_callback,
-                    cancel as *const AtomicBool as *mut c_void,
-                )
-            };
-            ensure!(!pointer.is_null(), "Local speech generation failed");
-            let audio = NativeAudio {
-                pointer,
-                destroy: self.destroy_audio,
-            };
-            check_cancel(cancel)?;
-            let generated = unsafe { &*audio.pointer };
-            ensure!(
-                generated.n > 0
-                    && generated.n <= rate * 60 * 10
-                    && !generated.samples.is_null()
-                    && generated.sample_rate == rate,
-                "Invalid audio returned by native speech model"
-            );
-            let generated = trim_silent_tail(
-                unsafe { std::slice::from_raw_parts(generated.samples, generated.n as usize) },
-                rate,
-            );
-            let offset = samples.len() as f64 * 1000.0 / rate as f64;
-            let duration = generated.len() as f64 * 1000.0 / rate as f64;
-            boundaries.extend(
-                estimate_boundaries(value, duration, 0.0, 0.0)
-                    .into_iter()
-                    .map(|mut word| {
-                        word.offset_ms += offset;
-                        word
-                    }),
-            );
-            samples.extend_from_slice(generated);
-            ensure!(
-                samples.len() <= rate as usize * 60 * 60,
-                "Local speech exceeds one hour safety limit"
-            );
-        }
-        check_cancel(cancel)?;
-        samples.resize(samples.len() + (rate as f64 * trail / 1000.0) as usize, 0.0);
-        let duration_ms = samples.len() as f64 * 1000.0 / rate as f64;
-        let bytes = wave(&samples, rate)?;
-        check_cancel(cancel)?;
-        atomic_write(path, &bytes)?;
+            let silence = (rate as f64 * trail / 1000.0) as usize;
+            write_silence(file, silence)?;
+            sample_count += silence;
+            file.rewind()?;
+            write_wave_header(file, sample_count, rate)?;
+            check_cancel(cancel)
+        })?;
+        let duration_ms = sample_count as f64 * 1000.0 / rate as f64;
         Ok(AudioClip {
             path: path.to_string_lossy().into_owned(),
             speech_text: text.into(),
@@ -806,39 +813,52 @@ fn estimate_boundaries(text: &str, duration: f64, lead: f64, trail: f64) -> Vec<
         .collect()
 }
 
-fn wave(samples: &[f32], rate: i32) -> Result<Vec<u8>> {
-    let size = u32::try_from(
-        samples
-            .len()
-            .checked_mul(2)
-            .context("Audio size overflow")?,
-    )?;
+fn write_wave_header(output: &mut impl Write, samples: usize, rate: i32) -> Result<()> {
+    let size = u32::try_from(samples.checked_mul(2).context("Audio size overflow")?)?;
     ensure!(
         size <= u32::MAX - 36 && rate > 0,
         "Audio exceeds WAV format limits"
     );
-    let mut output = Vec::with_capacity(size as usize + 44);
-    output.extend_from_slice(b"RIFF");
-    output.extend_from_slice(&(36 + size).to_le_bytes());
-    output.extend_from_slice(b"WAVEfmt ");
-    output.extend_from_slice(&16u32.to_le_bytes());
-    output.extend_from_slice(&1u16.to_le_bytes());
-    output.extend_from_slice(&1u16.to_le_bytes());
-    output.extend_from_slice(&(rate as u32).to_le_bytes());
-    output.extend_from_slice(&((rate as u32) * 2).to_le_bytes());
-    output.extend_from_slice(&2u16.to_le_bytes());
-    output.extend_from_slice(&16u16.to_le_bytes());
-    output.extend_from_slice(b"data");
-    output.extend_from_slice(&size.to_le_bytes());
-    for sample in samples {
-        let sample = if sample.is_finite() {
-            sample.clamp(-1.0, 1.0)
-        } else {
-            0.0
-        };
-        output.extend_from_slice(&((sample * 32767.0) as i16).to_le_bytes());
+    output.write_all(b"RIFF")?;
+    output.write_all(&(36 + size).to_le_bytes())?;
+    output.write_all(b"WAVEfmt ")?;
+    output.write_all(&16u32.to_le_bytes())?;
+    output.write_all(&1u16.to_le_bytes())?;
+    output.write_all(&1u16.to_le_bytes())?;
+    output.write_all(&(rate as u32).to_le_bytes())?;
+    output.write_all(&((rate as u32) * 2).to_le_bytes())?;
+    output.write_all(&2u16.to_le_bytes())?;
+    output.write_all(&16u16.to_le_bytes())?;
+    output.write_all(b"data")?;
+    output.write_all(&size.to_le_bytes())?;
+    Ok(())
+}
+
+fn write_silence(output: &mut impl Write, samples: usize) -> Result<()> {
+    let zeros = [0u8; 8192];
+    let mut remaining = samples * 2;
+    while remaining > 0 {
+        let count = remaining.min(zeros.len());
+        output.write_all(&zeros[..count])?;
+        remaining -= count;
     }
-    Ok(output)
+    Ok(())
+}
+
+fn write_pcm(output: &mut impl Write, samples: &[f32]) -> Result<()> {
+    let mut bytes = [0u8; 8192];
+    for samples in samples.chunks(bytes.len() / 2) {
+        for (sample, bytes) in samples.iter().zip(bytes.as_chunks_mut::<2>().0) {
+            let sample = if sample.is_finite() {
+                sample.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
+            bytes.copy_from_slice(&((sample * 32767.0) as i16).to_le_bytes());
+        }
+        output.write_all(&bytes[..samples.len() * 2])?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -868,7 +888,9 @@ mod tests {
 
     #[test]
     fn wave_pcm_and_estimated_local_timing() -> Result<()> {
-        let wave = wave(&[-2.0, 0.0, 2.0, f32::NAN], 24000)?;
+        let mut wave = Vec::new();
+        write_wave_header(&mut wave, 4, 24000)?;
+        write_pcm(&mut wave, &[-2.0, 0.0, 2.0, f32::NAN])?;
         assert_eq!(&wave[..4], b"RIFF");
         assert_eq!(u32::from_le_bytes(wave[40..44].try_into()?), 8);
         assert_eq!(i16::from_le_bytes(wave[44..46].try_into()?), -32767);
@@ -876,6 +898,39 @@ mod tests {
         let words = estimate_boundaries("One two.", 1000.0, 300.0, 250.0);
         assert_eq!(words[0].offset_ms, 300.0);
         assert!((words[1].offset_ms + words[1].duration_ms - 750.0).abs() < 0.001);
+        Ok(())
+    }
+
+    #[test]
+    fn streamed_wave_patches_header_and_keeps_chunks_and_silence_in_order() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("speech.wav");
+        atomic_write_with(&path, |file| {
+            write_wave_header(file, 0, 22050)?;
+            write_silence(file, 5)?;
+            write_pcm(file, &vec![0.5; 5000])?;
+            write_pcm(file, &[-0.5; 3])?;
+            write_silence(file, 7)?;
+            file.rewind()?;
+            write_wave_header(file, 5015, 22050)
+        })?;
+        let bytes = fs::read(&path)?;
+        assert_eq!(bytes.len(), 44 + 5015 * 2);
+        assert_eq!(
+            u32::from_le_bytes(bytes[4..8].try_into()?) as usize,
+            bytes.len() - 8
+        );
+        assert_eq!(u32::from_le_bytes(bytes[40..44].try_into()?), 5015 * 2);
+        let samples: Vec<_> = bytes[44..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| i16::from_le_bytes(*pair))
+            .collect();
+        assert_eq!(&samples[..5], &[0; 5]);
+        assert!(samples[5..5005].iter().all(|&sample| sample == 16383));
+        assert_eq!(&samples[5005..5008], &[-16383; 3]);
+        assert_eq!(&samples[5008..], &[0; 7]);
         Ok(())
     }
 

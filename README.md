@@ -140,7 +140,11 @@ Drag the divider to the right of the library/contents sidebar to widen or narrow
 it. Its width is saved; shrinking the window preserves room for the reader.
 The filename sits at the upper right, with a unified page selector and previous/next arrows centered.
 The arrows disable at the first and last pages. Other top actions are grouped in Menu. Fit to Page shows the whole page,
-and the contents panel follows page changes. The playback footer stays compact and expands only when
+and the contents panel follows page changes. A single click or keyboard selection
+in Contents & bookmarks navigates immediately. Stroked PDF text uses bounded
+supersampling to avoid PDFium's overly thick minimum-pixel glyph strokes; only
+the display-resolution bitmap is retained afterward.
+The playback footer stays compact and expands only when
 status messages need wrapping; playback is centered and speed plus voice stay on the right.
 The library highlights the active document even while browsing other entries.
 Hovering over a library row slides an X into view on its left; leaving the row
@@ -164,6 +168,12 @@ Native silence compression is disabled; only effectively silent trailing audio i
 Kokoro and Piper synthesize at normal speed and Windows applies the selected playback rate,
 avoiding phoneme compression during accelerated model inference. Initial uncached
 speech still needs synthesis; instant reuse applies once the audio is ready.
+Local synthesis writes PCM to an atomic WAV file chunk by chunk, rather than
+retaining the entire selection's floating-point samples and a second WAV buffer.
+Popup reading stops unrelated background preparation and releases the offline
+model once its clip is ready. Speed changes and sentence navigation use that clip
+without keeping the model loaded. Uncached inference still temporarily needs
+the model and its native working buffers.
 
 Preparation follows the selected voice, speed, prosody, and saved speech
 rules. Audio stays on disk, not as four pages of decoded audio in RAM.

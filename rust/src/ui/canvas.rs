@@ -184,6 +184,8 @@ impl App {
             self.update_player();
             if self.sentences.is_empty() {
                 self.status("This page has no extractable text. Scanned PDFs require OCR.");
+            } else if !self.playing && !self.synthesizing {
+                self.status("Click any PDF word to read from it.");
             }
             if let Some((sentence, word)) = self.pending_play.take() {
                 let result = if self.sentences.is_empty() && self.page + 1 < self.sizes.len() {

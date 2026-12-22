@@ -52,6 +52,7 @@ api! {
     FPDFText_GetFontInfo: unsafe extern "C" fn(TextPage, c_int, *mut c_void, u32, *mut c_int) -> u32,
     FPDFText_GetTextObject: unsafe extern "C" fn(TextPage, c_int) -> Handle,
     FPDFTextObj_GetFont: unsafe extern "C" fn(Handle) -> Handle,
+    FPDFTextObj_GetTextRenderMode: unsafe extern "C" fn(Handle) -> c_int,
     FPDFText_GetCharBox: unsafe extern "C" fn(TextPage, c_int, *mut f64, *mut f64, *mut f64, *mut f64) -> c_int,
     FPDFBitmap_CreateEx: unsafe extern "C" fn(c_int, c_int, c_int, *mut c_void, c_int) -> Handle,
     FPDFBitmap_Destroy: unsafe extern "C" fn(Handle),
@@ -549,31 +550,56 @@ impl PdfBook {
             (width * reduction).round().max(1.0) as i32,
             (height * reduction).round().max(1.0) as i32,
         );
-        let mut image = PageImage {
-            index,
-            width,
-            height,
-            pixels: vec![255; width as usize * height as usize * 4],
-        };
         let _lock = GATE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut image;
         unsafe {
             let page = (self.api.FPDF_LoadPage)(self.document, index as i32);
             ensure!(!page.is_null(), "Could not load PDF page {}", index + 1);
+            let text = (self.api.FPDFText_LoadPage)(page);
+            let stroked = !text.is_null()
+                && (0..(self.api.FPDFText_CountChars)(text)).any(|i| {
+                    let object = (self.api.FPDFText_GetTextObject)(text, i);
+                    !object.is_null()
+                        && matches!(
+                            (self.api.FPDFTextObj_GetTextRenderMode)(object),
+                            1 | 2 | 5 | 6
+                        )
+                });
+            if !text.is_null() {
+                (self.api.FPDFText_ClosePage)(text);
+            }
+            // PDFium clamps thin glyph strokes to a device pixel. Supersample only
+            // stroked text and bound the temporary raster, not the retained bitmap.
+            let scale = if stroked {
+                ((16_000_000.0 / (width as f64 * height as f64)).sqrt() as i32).clamp(1, 3)
+            } else {
+                1
+            };
+            image = PageImage {
+                index,
+                width: width * scale,
+                height: height * scale,
+                pixels: vec![
+                    255;
+                    width as usize * height as usize * scale as usize * scale as usize * 4
+                ],
+            };
             let bitmap = (self.api.FPDFBitmap_CreateEx)(
-                width,
-                height,
+                image.width,
+                image.height,
                 4,
                 image.pixels.as_mut_ptr().cast(),
-                width * 4,
+                image.width * 4,
             );
             if bitmap.is_null() {
                 (self.api.FPDF_ClosePage)(page);
                 bail!("Could not allocate PDF bitmap.");
             }
-            (self.api.FPDFBitmap_FillRect)(bitmap, 0, 0, width, height, 0xffffffff);
-            (self.api.FPDF_RenderPageBitmap)(bitmap, page, 0, 0, width, height, 0, 1 | 2);
+            (self.api.FPDFBitmap_FillRect)(bitmap, 0, 0, image.width, image.height, 0xffffffff);
+            (self.api.FPDF_RenderPageBitmap)(bitmap, page, 0, 0, image.width, image.height, 0, 1);
             (self.api.FPDFBitmap_Destroy)(bitmap);
             (self.api.FPDF_ClosePage)(page);
+            downsample(&mut image, scale);
         }
         if dark {
             for pixel in image.pixels.as_chunks_mut::<4>().0 {
@@ -584,6 +610,36 @@ impl PdfBook {
         }
         Ok(image)
     }
+}
+
+fn downsample(image: &mut PageImage, scale: i32) {
+    if scale == 1 {
+        return;
+    }
+    let (source_width, scale) = (image.width as usize, scale as usize);
+    let (width, height) = (source_width / scale, image.height as usize / scale);
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = [0u32; 4];
+            for dy in 0..scale {
+                for dx in 0..scale {
+                    let offset = ((y * scale + dy) * source_width + x * scale + dx) * 4;
+                    for (channel, sum) in sum.iter_mut().enumerate() {
+                        *sum += image.pixels[offset + channel] as u32;
+                    }
+                }
+            }
+            let offset = (y * width + x) * 4;
+            for (channel, sum) in sum.into_iter().enumerate() {
+                image.pixels[offset + channel] =
+                    ((sum + (scale * scale / 2) as u32) / (scale * scale) as u32) as u8;
+            }
+        }
+    }
+    image.width = width as i32;
+    image.height = height as i32;
+    image.pixels.truncate(width * height * 4);
+    image.pixels.shrink_to_fit();
 }
 
 impl Drop for PdfBook {
@@ -598,6 +654,58 @@ impl Drop for PdfBook {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thin_stroked_text_is_not_emboldened_and_retains_only_display_pixels() -> Result<()> {
+        use lopdf::{Document, Stream, dictionary};
+        let mut document = Document::with_version("1.5");
+        let pages = document.new_object_id();
+        let font = document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+        });
+        let content = document.add_object(Stream::new(
+            dictionary! {},
+            b"0.01 w BT /F1 20 Tf 1 Tr 10 20 Td (Thin strokes) Tj ET".to_vec(),
+        ));
+        let page = document.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages, "MediaBox" => vec![0.into(), 0.into(), 150.into(), 60.into()],
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+            "Contents" => content,
+        });
+        document.objects.insert(
+            pages,
+            dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }.into(),
+        );
+        let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        document.trailer.set("Root", catalog);
+        let mut file = tempfile::NamedTempFile::new()?;
+        document.save_to(file.as_file_mut())?;
+        let book = PdfBook::open(file.path())?;
+        let image = book.render(0, 300, false)?;
+        assert_eq!((image.width, image.height), (300, 120));
+        assert_eq!(image.pixels.len(), 300 * 120 * 4);
+        assert_eq!(image.pixels.capacity(), image.pixels.len());
+        let ink: f64 = image
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| (255 - p[0]) as f64 / 255.0)
+            .sum();
+        assert!(
+            ink > 100.0 && ink < 800.0,
+            "Thin glyph outlines gained excessive ink: {ink}"
+        );
+        assert!(
+            image
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[0] > 0 && p[0] < 255)
+        );
+        Ok(())
+    }
 
     #[test]
     fn slide_pdf_wraps_across_blocks_without_splitting_the_sentence() -> Result<()> {

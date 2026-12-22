@@ -348,6 +348,11 @@ impl App {
         let queue = external_speech_queue(text, &self.voice, &rules);
         let display = queue.front().cloned();
         self.stop();
+        self.prefetch_context = None;
+        self.send(SpeechJob::Prepare {
+            context: String::new(),
+            requests: vec![],
+        });
         self.external_queue = queue;
         self.next_external()?;
         if self.external_reading
@@ -456,6 +461,9 @@ impl App {
         )?;
         if !preview || self.external_reading {
             self.clip = Some(clip);
+        }
+        if preview {
+            self.send(SpeechJob::Unload);
         }
         unsafe {
             SetTimer(self.hwnd, TIMER_PLAY, 40, None);
