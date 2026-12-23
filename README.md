@@ -86,6 +86,22 @@ folder. Upgrades and uninstall preserve the separate SpeakaloudRust profile,
 including library, reading progress, rules, drafts, caches and downloaded models.
 Existing Python app installations are not changed.
 
+Closing the main window with **X** keeps KeySpeak running in the Windows
+notification tray, including selected-text shortcuts and ongoing speech.
+Click its tray icon to show it again, or right-click for **Show KeySpeak** and
+**Exit**. **Menu > File > Exit KeySpeak** also quits completely. The icon is
+restored when Explorer restarts; no polling timer is used.
+Opening KeySpeak again restores that running instance rather than starting
+another copy. PDF arguments are forwarded to its existing window.
+
+**Menu > Settings > Start with Windows** is optional and off by default.
+When enabled and saved, Windows launches the current executable with `--tray`
+at sign-in, without opening the window or loading the saved PDF until you show
+it. Launching KeySpeak normally opens its window. Disable the option and save
+to remove its per-user startup registration; uninstall also removes it.
+Windows Startup Apps can disable startup independently. Keep portable builds
+at the same location if you enable this option.
+
 The release also includes `KeySpeak-Portable-arm64.zip` and
 `KeySpeak-Portable-x64.zip`. Extract the entire archive and run `KeySpeak.exe`;
 keep its DLLs and licenses together. Install the matching Microsoft Visual C++

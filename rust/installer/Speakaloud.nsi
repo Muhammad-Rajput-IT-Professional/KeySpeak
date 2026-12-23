@@ -80,8 +80,11 @@ Function ${PREFIX}CloseApp
                 MessageBox MB_ICONSTOP "Close KeySpeak manually and try again." /SD IDOK
                 Abort
             ${EndIf}
-            System::Call 'user32::PostMessageW(p r0, i ${WM_CLOSE}, p 0, p 0)i.r4'
+            ; New versions hide on WM_CLOSE; old versions ignore the explicit Exit command.
+            System::Call 'user32::PostMessageW(p r0, i ${WM_COMMAND}, p 177, p 0)i.r4'
+            System::Call 'user32::PostMessageW(p r0, i ${WM_CLOSE}, p 0, p 0)i.r5'
             ${If} $4 == 0
+            ${AndIf} $5 == 0
                 System::Call 'kernel32::CloseHandle(p r3)'
                 MessageBox MB_ICONSTOP "Close KeySpeak manually and try again. Windows may block Setup from closing an app running as administrator." /SD IDOK
                 Abort
@@ -198,6 +201,7 @@ Section "Uninstall"
     Delete "$DESKTOP\${APP_NAME}.lnk"
     DeleteRegKey HKCU "${UNINSTALL_KEY}"
     DeleteRegKey HKCU "${APP_KEY}"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "KeySpeak"
     Delete "$INSTDIR\KeySpeak.exe"
     Delete "$INSTDIR\pdfium.dll"
     Delete "$INSTDIR\sherpa-onnx-c-api.dll"

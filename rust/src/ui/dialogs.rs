@@ -49,6 +49,7 @@ const STOP_TEST: i32 = 248;
 const EDITOR_HEADING: i32 = 249;
 const RULE_SUMMARY: i32 = 250;
 const TEST_DRAFT: i32 = 251;
+const START_WITH_WINDOWS: i32 = 252;
 const TIMER_PREVIEW_STATUS: usize = 61;
 
 fn place_control(hwnd: HWND, x: i32, y: i32, width: i32, height: i32) {
@@ -79,6 +80,7 @@ struct Dialog {
     height: i32,
     test_page: bool,
     preview_sequence: Option<u64>,
+    startup_initial: bool,
 }
 
 impl Dialog {
@@ -549,9 +551,19 @@ impl Dialog {
                     false,
                 )?;
                 self.label(app, 305, "Select text in another app and press this shortcut to read it aloud. Shortcut conflicts are checked before any options are saved.", 14, 538, 680, 48)?;
-                self.button(app, SAVE, "Save options", 14, 602, 170)?;
-                self.label(app, DETAILS, "", 14, 648, 680, 60)?;
-                self.height = 726;
+                self.startup_initial = startup::registered()?;
+                self.check(
+                    app,
+                    START_WITH_WINDOWS,
+                    "Start with Windows (silently in the notification tray)",
+                    self.startup_initial,
+                    14,
+                    602,
+                    680,
+                )?;
+                self.button(app, SAVE, "Save options", 14, 654, 170)?;
+                self.label(app, DETAILS, "", 14, 700, 680, 60)?;
+                self.height = 778;
             }
             _ => {}
         }
@@ -1327,8 +1339,18 @@ impl Dialog {
                     .clamp(-100, 100);
                 let hotkey = text(self.h(GLOBAL_HOTKEY)).trim().to_string();
                 let hotkey_enabled = checked(self.h(GLOBAL_HOTKEY_ENABLED));
+                let old_hotkey = app.state.get("global_hotkey", "Ctrl+Alt+R".to_string());
+                let old_hotkey_enabled = app.state.get("global_hotkey_enabled", true);
                 // Registration validates syntax and conflicts before unrelated settings change.
                 app.configure_global_hotkey(&hotkey, hotkey_enabled)?;
+                let start_with_windows = checked(self.h(START_WITH_WINDOWS));
+                if start_with_windows != self.startup_initial {
+                    if let Err(error) = startup::set_enabled(start_with_windows) {
+                        let _ = app.configure_global_hotkey(&old_hotkey, old_hotkey_enabled);
+                        return Err(error);
+                    }
+                    self.startup_initial = start_with_windows;
+                }
                 app.state.set("global_hotkey", &hotkey)?;
                 app.state.set("global_hotkey_enabled", hotkey_enabled)?;
                 app.state.set("auto_scroll", checked(self.h(SCROLL)))?;
@@ -1382,6 +1404,7 @@ pub(super) fn open(app: &mut App, kind: i32) -> Result<()> {
             height: 0,
             test_page: false,
             preview_sequence: None,
+            startup_initial: false,
         })));
         let title = if kind == VOICES {
             "Voices & Audio"
@@ -1681,6 +1704,7 @@ mod tests {
                     height: 0,
                     test_page: true,
                     preview_sequence: None,
+                    startup_initial: false,
                 },
                 _root: root,
             }

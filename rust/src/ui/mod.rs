@@ -3,8 +3,11 @@ mod common;
 mod dialogs;
 pub mod editor;
 mod fluent;
+mod instance;
 mod playback;
 mod read_along;
+mod startup;
+mod tray;
 
 use crate::{
     models::*,
@@ -89,6 +92,8 @@ const PDF_MODE: i32 = 172;
 const NOTE_MODE: i32 = 173;
 const SINGLE_PAGE: i32 = 174;
 const CONTINUOUS_PAGES: i32 = 175;
+const EXIT_APP: i32 = 177;
+const SHOW_APP: i32 = 178;
 const TIMER_PLAY: usize = 1;
 const TIMER_DRAFT: usize = 2;
 const TIMER_RENDER: usize = 3;
@@ -247,6 +252,11 @@ struct App {
     stop_at: Option<Instant>,
     draft_dirty: bool,
     closing: bool,
+    tray: Option<tray::Tray>,
+    taskbar_created: u32,
+    start_hidden: bool,
+    deferred_open: Option<PathBuf>,
+    instance: Option<instance::Instance>,
 }
 
 fn active_contents(entries: &[TocEntry], page: usize) -> Option<usize> {
@@ -351,6 +361,14 @@ impl App {
                 .then(|| Instant::now() + std::time::Duration::from_secs(minutes * 60)),
             draft_dirty: false,
             closing: false,
+            tray: None,
+            taskbar_created: unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) },
+            start_hidden: std::env::args_os().skip(1).any(|arg| arg == "--tray"),
+            deferred_open: std::env::args_os()
+                .skip(1)
+                .map(PathBuf::from)
+                .find(|p| p.extension().is_some_and(|s| s.eq_ignore_ascii_case("pdf"))),
+            instance: None,
         })
     }
 
@@ -677,16 +695,19 @@ impl App {
         self.refresh_library();
         self.update_player();
         self.layout();
+        let mut tray = tray::Tray::new(self.hwnd);
+        if !tray.add() {
+            self.start_hidden = false;
+            self.status("Notification tray unavailable. The window will stay accessible.");
+        }
+        self.tray = Some(tray);
         if let Err(error) = self.configure_global_hotkey(
             &self.state.get("global_hotkey", "Ctrl+Alt+R".to_string()),
             self.state.get("global_hotkey_enabled", true),
         ) {
             self.status(&error.to_string());
         }
-        let arg = std::env::args_os()
-            .skip(1)
-            .map(PathBuf::from)
-            .find(|p| p.extension().is_some_and(|s| s.eq_ignore_ascii_case("pdf")));
+        let arg = self.deferred_open.take();
         let recent = self
             .state
             .library
@@ -705,7 +726,55 @@ impl App {
                     .map(|d| PathBuf::from(&d.file_path))
             });
         if let Some(path) = arg.or(recent) {
+            if self.start_hidden {
+                self.deferred_open = Some(path);
+            } else {
+                self.open(path);
+            }
+        }
+        Ok(())
+    }
+
+    fn show_window(&mut self) {
+        unsafe {
+            ShowWindow(
+                self.hwnd,
+                if IsIconic(self.hwnd) != 0 {
+                    SW_RESTORE
+                } else {
+                    SW_SHOW
+                },
+            );
+            SetForegroundWindow(self.hwnd);
+            if !self.dialog.is_null() {
+                ShowWindow(self.dialog, SW_SHOW);
+                SetForegroundWindow(self.dialog);
+            }
+        }
+        if !self.playing
+            && !self.external_reading
+            && !self.selection_pending
+            && !self.synthesizing
+            && let Some(path) = self.deferred_open.take()
+        {
             self.open(path);
+        }
+    }
+
+    fn hide_to_tray(&mut self) -> Result<()> {
+        anyhow::ensure!(
+            self.tray.as_mut().is_some_and(|tray| tray.available()),
+            "The Windows notification tray is unavailable. Use Menu > File > Exit to quit."
+        );
+        if self.draft_dirty {
+            self.save_draft()?;
+        }
+        self.save_progress()?;
+        unsafe {
+            if !self.dialog.is_null() {
+                ShowWindow(self.dialog, SW_HIDE);
+            }
+            ShowWindow(self.hwnd, SW_HIDE);
         }
         Ok(())
     }
@@ -1008,6 +1077,7 @@ impl App {
     }
 
     fn open(&mut self, path: PathBuf) {
+        self.deferred_open = None;
         self.stop();
         self.prefetch_context = None;
         self.speech_pages.clear();
@@ -1031,6 +1101,7 @@ impl App {
     }
 
     fn close_pdf(&mut self) -> Result<()> {
+        self.deferred_open = None;
         let closed = self.doc.clone();
         self.stop();
         self.prefetch_context = None;
@@ -1108,6 +1179,7 @@ impl App {
         }
         self.stop();
         if note {
+            self.deferred_open = None;
             self.saved_pdf_sentence = self.sentence;
             if self.editor.is_none() {
                 let mut editor = Editor::new(self.hwnd, EDITOR)?;
@@ -1261,6 +1333,7 @@ impl App {
                 MF_GRAYED
             },
         )?;
+        file.item(EXIT_APP, "Exit KeySpeak", MF_ENABLED)?;
         root.submenu("File", file)?;
         let workspace = PopupMenu::new()?;
         workspace.item(PDF_MODE, "PDF Reader", check(!self.notepad))?;
@@ -1673,6 +1746,16 @@ impl App {
 pub fn run() -> Result<()> {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let mut app = App::new()?;
+        let Some(instance) = instance::Instance::claim(
+            &app.state.root,
+            app.start_hidden,
+            app.deferred_open.as_deref(),
+        )?
+        else {
+            return Ok(());
+        };
+        app.instance = Some(instance);
         windows::Win32::System::Ole::OleInitialize(None)?;
         windows::Win32::System::WinRT::RoInitialize(
             windows::Win32::System::WinRT::RO_INIT_SINGLETHREADED,
@@ -1708,7 +1791,7 @@ pub fn run() -> Result<()> {
             };
             anyhow::ensure!(RegisterClassW(&wc) != 0, "Registering native window");
         }
-        let data = Box::into_raw(Box::new(RefCell::new(App::new()?)));
+        let data = Box::into_raw(Box::new(RefCell::new(app)));
         let hwnd = CreateWindowExW(
             WS_EX_ACCEPTFILES,
             class.as_ptr(),
@@ -1728,8 +1811,11 @@ pub fn run() -> Result<()> {
             "Creating KeySpeak: {}",
             std::io::Error::last_os_error()
         );
-        ShowWindow(hwnd, SW_SHOW);
-        UpdateWindow(hwnd);
+        let start_hidden = (*data).borrow().start_hidden;
+        if !start_hidden {
+            ShowWindow(hwnd, SW_SHOW);
+            UpdateWindow(hwnd);
+        }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
             let dialog = app_cell(hwnd)
@@ -1787,6 +1873,7 @@ unsafe extern "system" fn window_proc(
             }
         }
         if message == WM_NCDESTROY {
+            instance::unmark(hwnd);
             let data = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut RefCell<App>;
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             if !data.is_null() {
@@ -1794,10 +1881,22 @@ unsafe extern "system" fn window_proc(
             }
             return DefWindowProcW(hwnd, message, wparam, lparam);
         }
-        if message == WM_CLOSE {
+        if message == WM_QUERYENDSESSION {
+            return 1;
+        }
+        if message == WM_CLOSE
+            || (message == WM_COMMAND && (wparam & 0xffff) as i32 == EXIT_APP)
+            || (message == WM_ENDSESSION && wparam != 0)
+        {
             if let Some(cell) = app_cell(hwnd)
                 && let Ok(mut app) = cell.try_borrow_mut()
             {
+                if message == WM_CLOSE && !app.closing {
+                    if let Err(error) = app.hide_to_tray() {
+                        app.error(error);
+                    }
+                    return 0;
+                }
                 app.closing = true;
                 app.stop();
                 if let Err(e) = app.save_draft().and_then(|_| app.save_progress()) {
@@ -1817,6 +1916,14 @@ unsafe extern "system" fn window_proc(
         let Some(cell) = app_cell(hwnd) else {
             return DefWindowProcW(hwnd, message, wparam, lparam);
         };
+        if message == tray::CALLBACK {
+            if let Err(error) = tray::callback(hwnd, lparam as u32 & 0xffff)
+                && let Ok(app) = cell.try_borrow()
+            {
+                app.error(error);
+            }
+            return 0;
+        }
         if message == WM_COMMAND && (wparam & 0xffff) as i32 == MENU {
             let menu = match cell.try_borrow() {
                 Ok(app) => app.menu(),
@@ -1850,8 +1957,55 @@ unsafe extern "system" fn window_proc(
         let Ok(mut app) = cell.try_borrow_mut() else {
             return DefWindowProcW(hwnd, message, wparam, lparam);
         };
+        if message != 0 && message == app.taskbar_created {
+            if let Some(tray) = &mut app.tray
+                && !tray.add()
+            {
+                app.show_window();
+                app.status("Could not restore the notification icon. The window is available.");
+            }
+            return 0;
+        }
         let result: Result<()> = match message {
-            WM_CREATE => app.create((cell as *const RefCell<App>).cast_mut().cast()),
+            WM_CREATE => app
+                .instance
+                .as_ref()
+                .unwrap()
+                .mark(hwnd)
+                .and_then(|_| app.create((cell as *const RefCell<App>).cast_mut().cast())),
+            _ if app
+                .instance
+                .as_ref()
+                .is_some_and(|instance| message == instance.message) =>
+            {
+                app.show_window();
+                Ok(())
+            }
+            WM_COPYDATA => {
+                let data = (lparam
+                    as *const windows_sys::Win32::System::DataExchange::COPYDATASTRUCT)
+                    .as_ref();
+                if let Some(data) = data
+                    && data.dwData == instance::DOCUMENT
+                    && !data.lpData.is_null()
+                    && data.cbData >= 4
+                    && data.cbData <= 65536
+                    && data.cbData.is_multiple_of(2)
+                    && let Ok(path) = instance::document(std::slice::from_raw_parts(
+                        data.lpData.cast(),
+                        data.cbData as usize / 2,
+                    ))
+                {
+                    app.deferred_open = None;
+                    app.open(path);
+                    return 1;
+                }
+                return 0;
+            }
+            WM_COMMAND if (wparam & 0xffff) as i32 == SHOW_APP => {
+                app.show_window();
+                Ok(())
+            }
             WM_SIZE => {
                 if wparam != SIZE_MINIMIZED as usize {
                     app.layout();
